@@ -90,3 +90,7 @@ Schema `operating_costs`, siehe [migrations/](migrations): Kostenpositionen, Bel
 Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhängigkeiten (`cargo audit`), baut und pusht nach `registry.vmtim.uk/operating-costs`, signiert das Image mit cosign und trägt die Version unten im Changelog ein. Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste Version mit `OPERATING_COSTS_TAG`.
 
 ## Changelog
+
+### 0.1.0 (2026-12-16)
+
+- Erste Version: Kostenpositionen, Belege aus den Umsätzen, Zähler und Ablesungen, Abrechnung mit LaTeX-Schreiben, neue Vorauszahlung in die Eingangskontrolle
