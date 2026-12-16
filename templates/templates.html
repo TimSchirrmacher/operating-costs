@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Vorlagen{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>Vorlagen</h1>
+  <div class="actions"><a class="button secondary" href="/nebenkosten/">Übersicht</a></div>
+</div>
+{% include "errors.html" %}
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Datei</th><th>Inhalt</th><th>Stand</th><th>Eigene Fassung hochladen</th></tr></thead>
+  <tbody>
+  {% for t in templates %}
+    <tr>
+      <td class="nowrap"><a href="/nebenkosten/vorlagen/{{ t.name }}">{{ t.name }}</a></td>
+      <td>{{ t.description }}</td>
+      <td class="nowrap">{% if t.custom %}<span class="chip">eigene</span>{% else %}<span class="chip off">mitgeliefert</span>{% endif %}</td>
+      <td>
+        <form class="actions" method="post" action="/nebenkosten/vorlagen/{{ t.name }}" enctype="multipart/form-data">
+          <input type="file" name="datei" accept=".tex,text/plain" required>
+          <button type="submit" class="secondary">Prüfen und speichern</button>
+        </form>
+        {% if t.custom %}
+        <form class="actions" method="post" action="/nebenkosten/vorlagen/{{ t.name }}/zuruecksetzen">
+          <button type="submit" class="link">Zur mitgelieferten zurück</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<div class="panel">
+  <p class="hint">
+    Die Schreiben entstehen aus LaTeX-Vorlagen. Zum Anpassen die Datei herunterladen, ändern und wieder hochladen.
+    Beim Hochladen werden zwei Beispielabrechnungen (Nachzahlung mit Anpassung, Guthaben mit Teilzeitraum) gebaut; nur wenn das klappt, gilt die neue Fassung.
+    Eigene Vorlagen liegen im Volume unter <code>{{ dir }}</code>.
+  </p>
+  <p class="hint">
+    Platzhalter: <code>&lt;&lt; brief.betrag|euro &gt;&gt;</code> setzt einen Wert ein, <code>&lt;% if … %&gt; … &lt;% endif %&gt;</code> steuert, <code>&lt;# … #&gt;</code> ist ein Kommentar.
+    Werte aus den Daten werden für LaTeX maskiert. Alle Variablen und Filter stehen in der README von operating-costs.
+  </p>
+</div>
+{% endblock %}

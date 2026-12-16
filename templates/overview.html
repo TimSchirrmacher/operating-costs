@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Nebenkosten{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>Nebenkostenabrechnung</h1>
+  <div class="actions"><a class="button secondary" href="/nebenkosten/vorlagen">Vorlagen</a></div>
+</div>
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+
+<div class="panel">
+  <ol class="steps">
+    <li><b>Kostenpositionen</b> je Objekt mit Umlageschlüssel anlegen, am schnellsten aus den Betriebskosten-Kategorien.</li>
+    <li><b>Belege</b> mit Leistungszeitraum erfassen, direkt aus den Umsätzen oder von Hand.</li>
+    <li><b>Zählerstände</b> eintragen, wenn nach Verbrauch verteilt wird.</li>
+    <li><b>Abrechnung</b> für den Zeitraum anlegen, Einzelbeträge wie Heizkosten eintragen, prüfen.</li>
+    <li><b>Schreiben</b> als PDF erzeugen. Eine neue Vorauszahlung landet auf Wunsch in der Eingangskontrolle.</li>
+  </ol>
+</div>
+
+{% if properties.is_empty() %}
+<div class="panel"><p class="hint">Noch keine Objekte. Sie werden unter <a href="/objekte/">Objekte</a> angelegt.</p></div>
+{% endif %}
+
+{% for p in properties %}
+<div class="panel">
+  <div class="toolbar">
+    <h2>{{ p.name }} <small>{{ p.address }}</small></h2>
+    <div class="actions">
+      <a class="button secondary" href="/nebenkosten/objekte/{{ p.id }}">Positionen und Zähler</a>
+      <a class="button secondary" href="/nebenkosten/objekte/{{ p.id }}/kosten">Belege</a>
+      <a class="button secondary" href="/nebenkosten/objekte/{{ p.id }}/ablesungen">Ablesungen</a>
+      <a class="button" href="/nebenkosten/abrechnungen/neu?objekt={{ p.id }}">Neue Abrechnung</a>
+    </div>
+  </div>
+  {% if p.positions == 0 %}
+  <p class="hint">Noch keine Kostenpositionen. <a href="/nebenkosten/objekte/{{ p.id }}">Jetzt einrichten</a>.</p>
+  {% else %}
+  <p class="hint">{{ p.positions }} Kostenpositionen, {{ p.meters }} Zähler.</p>
+  {% endif %}
+  {% if !p.statements.is_empty() %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Zeitraum</th><th>Datum der Schreiben</th><th>Schreiben</th><th class="num">Nachzahlungen</th><th class="num">Guthaben</th><th>Frist § 556 BGB</th></tr></thead>
+    <tbody>
+    {% for s in p.statements %}
+      <tr>
+        <td class="nowrap"><a href="/nebenkosten/abrechnungen/{{ s.id }}">{{ s.period }}</a></td>
+        <td>{{ s.letter_date }}</td>
+        <td>{% if s.letters > 0 && s.generated == s.letters %}<span class="chip ok">alle {{ s.letters }} erzeugt</span>{% else %}{{ s.generated }} von {{ s.letters }} erzeugt{% endif %}</td>
+        <td class="num">{{ s.back }}</td>
+        <td class="num">{{ s.refund }}</td>
+        <td class="nowrap">{% if s.deadline_state == "vorbei" %}<span class="chip late">abgelaufen {{ s.deadline }}</span>{% else if s.deadline_state == "bald" %}<span class="chip late">bis {{ s.deadline }}</span>{% else %}bis {{ s.deadline }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

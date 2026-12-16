@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Abrechnung {{ property.name }} {{ period }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <div>
+    <h1>Betriebskostenabrechnung <small>{{ property.name }}</small></h1>
+    <div class="muted">{{ period }} ({{ days }} Tage) · Schreiben vom {{ letter_date }} · {% if deadline_late %}<span class="chip late">Frist bis {{ deadline }}</span>{% else %}Frist bis {{ deadline }}{% endif %}</div>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/einstellungen">Einstellungen</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten">Belege</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen">Ablesungen</a>
+    <a class="button secondary" href="/nebenkosten/">Übersicht</a>
+  </div>
+</div>
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+{% if !errors.is_empty() %}
+<div class="errors"><div><strong>Bevor Schreiben entstehen können:</strong></div>{% for e in errors %}<div>{{ e }}</div>{% endfor %}</div>
+{% endif %}
+{% if sender_missing %}
+<div class="notice">Für den Briefkopf fehlt der Absender. Er gilt für alle Schreiben und wird einmal unter <a href="/objekte/schreiben/absender">Objekte → Schreiben → Absender</a> eingetragen.</div>
+{% endif %}
+{% if !warnings.is_empty() %}
+<div class="warnings">{% for w in warnings %}<div>{{ w }}</div>{% endfor %}</div>
+{% endif %}
+
+<div class="stats">
+  <div class="stat"><span>Kosten im Zeitraum</span><b>{{ sum_cost }}</b></div>
+  <div class="stat"><span>Auf Mieter verteilt</span><b>{{ sum_tenants }}</b></div>
+  <div class="stat"><span>Leerstand (Vermieter)</span><b>{{ sum_vacancy }}</b></div>
+  <div class="stat"><span>Nachzahlungen</span><b>{{ sum_balance_back }}</b></div>
+  <div class="stat"><span>Guthaben</span><b>{{ sum_balance_refund }}</b></div>
+</div>
+
+<div class="panel">
+  <div class="toolbar">
+    <h2>Mieter <small>{{ generated }} von {{ letters }} Schreiben erzeugt, {{ ready }} ohne Fehler</small></h2>
+    <div class="actions">
+      <form method="post" action="/nebenkosten/abrechnungen/{{ id }}/erzeugen"><button type="submit"{% if ready == 0 %} disabled{% endif %}>Alle Schreiben erzeugen</button></form>
+      {% if generated > 0 %}<a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/pdf" target="_blank" rel="noopener">Alle als ein PDF</a>{% endif %}
+    </div>
+  </div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Einheit</th><th>Mieter</th><th>Mietzeit im Zeitraum</th><th class="num">Kosten</th><th class="num">Vorauszahlungen</th><th class="num">Ergebnis</th><th>Neue Vorauszahlung</th><th>Schreiben</th></tr></thead>
+    <tbody>
+    {% for p in parts %}
+      <tr{% if p.letter_id.is_none() %} class="future"{% endif %}>
+        <td>{{ p.unit }}</td>
+        <td>{% match p.letter_id %}{% when Some with (letter) %}<a href="/nebenkosten/schreiben/{{ letter }}">{{ p.tenant }}</a>{% when None %}{{ p.tenant }}{% endmatch %}</td>
+        <td class="nowrap">{{ p.period }}{% if p.partial %} <span class="chip">anteilig</span>{% endif %}</td>
+        <td class="num">{{ p.cost }}</td>
+        <td class="num">{{ p.prepayments }}</td>
+        <td class="num nowrap">{% if p.kind == "nach" %}<b>{{ p.balance }}</b>{% else %}{{ p.balance }}{% endif %}</td>
+        <td class="small">{{ p.adjustment }}{% if p.recorded %} <span class="chip ok">eingetragen</span>{% endif %}</td>
+        <td class="small">
+          {% if p.letter_id.is_some() %}
+            {% if !p.errors.is_empty() %}<span class="chip late">{{ p.errors.len() }} fehlt</span> {{ p.errors[0] }}
+            {% else if p.generated.is_empty() %}<span class="chip">bereit</span>
+            {% else if p.stale %}<span class="chip late">veraltet</span> erzeugt {{ p.generated }}
+            {% else %}<span class="chip ok">erzeugt</span> {{ p.generated }}{% endif %}
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="hint">„Veraltet“: Belege, Ablesungen oder Eingaben haben sich seit dem Erzeugen geändert. Einfach neu erzeugen.</p>
+</div>
+
+{% if !direct_columns.is_empty() %}
+<form class="panel" method="post" action="/nebenkosten/abrechnungen/{{ id }}/einzelbetraege">
+  <h2>Einzelbeträge je Mieter</h2>
+  <p class="hint">Zum Beispiel die Heizkosten laut Heizkostenabrechnung des Dienstleisters. Rechnungen wie <code>412,10+35,95</code> gehen auch.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Einheit</th><th>Mieter</th>{% for c in direct_columns %}<th class="num">{{ c.name }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for r in direct_rows %}
+      <tr>
+        <td>{{ r.unit }}</td>
+        <td>{{ r.tenant }}</td>
+        {% for (position_id, value) in r.values %}<td class="num"><input class="amount" name="d{{ r.letter_id }}_{{ position_id }}" value="{{ value }}" inputmode="decimal"></td>{% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><td colspan="2">Summe</td>{% for c in direct_columns %}<td class="num">{{ c.entered }}</td>{% endfor %}</tr>
+      <tr><td colspan="2">Laut Belegen</td>{% for c in direct_columns %}<td class="num{% if c.differs %} late{% endif %}">{{ c.receipts }}</td>{% endfor %}</tr>
+    </tfoot>
+  </table>
+  </div>
+  <div class="actions"><button type="submit">Einzelbeträge speichern</button></div>
+</form>
+{% endif %}
+
+<div class="panel">
+  <h2>Kostenpositionen</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Position</th><th>Schlüssel</th><th class="num">Gesamt</th><th class="num">Menge</th><th class="num">Mieter</th><th class="num">Leerstand</th></tr></thead>
+    <tbody>
+    {% for t in totals %}
+      <tr>
+        <td>{{ t.name }}</td>
+        <td>{{ t.key }}</td>
+        <td class="num">{{ t.cost }}</td>
+        <td class="num">{{ t.quantity }}{% if !t.check.is_empty() %}<div class="small muted">{{ t.check }}</div>{% endif %}</td>
+        <td class="num">{{ t.tenants }}</td>
+        <td class="num">{{ t.vacancy }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="2">Summe</td><td class="num">{{ sum_cost }}</td><td></td><td class="num">{{ sum_tenants }}</td><td class="num">{{ sum_vacancy }}</td></tr></tfoot>
+  </table>
+  </div>
+</div>
+
+<details class="panel">
+  <summary>Verteilung je Mieter und Position</summary>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Position</th>{% for h in matrix_heads %}<th class="num">{{ h }}</th>{% endfor %}<th class="num">Summe</th></tr></thead>
+    <tbody>
+    {% for r in matrix %}
+      <tr{% if loop.last %} class="total"{% endif %}><td>{{ r.name }}</td>{% for c in r.cells %}<td class="num">{{ c }}</td>{% endfor %}<td class="num">{{ r.total }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+
+<div class="panel exchange">
+  <h2>Export</h2>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/export">Ergebnis als CSV</a>
+    <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/export?art=details">Alle Anteile als CSV</a>
+    <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/export?format=json">Ergebnis als JSON</a>
+  </div>
+</div>
+{% endblock %}

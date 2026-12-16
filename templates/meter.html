@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Zähler {{ meter.art }} {{ meter.name }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>Zähler {{ meter.art }} {{ meter.name }} <small>{{ property.name }}</small></h1>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen">Ablesungen</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}">Zurück</a>
+  </div>
+</div>
+{% include "errors.html" %}
+<form class="panel stack" method="post" action="/nebenkosten/zaehler/{{ id }}">
+  {% include "meter_fields.html" %}
+  <div class="actions"><button type="submit">Speichern</button></div>
+</form>
+<form class="panel stack" method="post" action="/nebenkosten/zaehler/{{ id }}/loeschen">
+  <p class="hint">{% if readings == 0 %}Noch keine Ablesungen.{% else %}Zum Zähler gehören {{ readings }} Ablesungen; sie werden mitgelöscht.{% endif %}</p>
+  <label class="check"><input type="checkbox" name="bestaetigt" value="ja"> Mit allen Ablesungen löschen</label>
+  <div class="actions"><button type="submit" class="danger">Löschen</button></div>
+</form>
+{% endblock %}

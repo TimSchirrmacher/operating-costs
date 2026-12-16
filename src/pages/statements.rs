@@ -1,0 +1,1084 @@
+//! Abrechnungen: Zeitraum und Einheiten festlegen, Ergebnis prüfen, Einzelbeträge eintragen,
+//! alle Schreiben erzeugen und als ein PDF ausgeben
+
+use askama::Template;
+use axum::{
+    Form,
+    extract::{Path, Query, State},
+    http::header,
+    response::{IntoResponse, Redirect},
+};
+use serde::Deserialize;
+use tokio_postgres::GenericClient;
+
+use super::{BASE, ConfirmForm, Fields, NoticeQuery, field, parse_date, quantity, redirect_with};
+use crate::{
+    calc::Key,
+    date::Date,
+    exchange::{Cell, Table},
+    format::{euro, parse_amount},
+    model::{self, LetterInput, Property, Settings, Statement, UnitRow},
+    statement::{self, View},
+    store::slug,
+    web::{AppError, PageResult, Shared, render},
+};
+
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+pub struct UnitChoice {
+    pub id: i32,
+    pub name: String,
+    pub kind: &'static str,
+    pub area: String,
+    pub checked: bool,
+}
+
+/// Eingaben des Formulars, wie eingegeben
+#[derive(Default)]
+struct StatementForm {
+    property: String,
+    from: String,
+    to: String,
+    letter_date: String,
+    units: Vec<i32>,
+    settings: Settings,
+}
+
+struct ValidStatement {
+    property_id: i32,
+    from: Date,
+    to: Date,
+    letter_date: Date,
+    unit_ids: Vec<i32>,
+    settings: Settings,
+}
+
+impl StatementForm {
+    fn from_fields(fields: &Fields) -> Self {
+        let text = |name: &str| field(fields, name).trim().to_owned();
+        Self {
+            property: text("objekt"),
+            from: text("von"),
+            to: text("bis"),
+            letter_date: text("datum"),
+            units: fields
+                .iter()
+                .filter(|(key, _)| key == "einheit")
+                .filter_map(|(_, value)| value.parse().ok())
+                .collect(),
+            settings: Settings {
+                hinweis: text("hinweis"),
+                text_nachzahlung: text("text_nachzahlung"),
+                text_guthaben: text("text_guthaben"),
+                gruss: text("gruss"),
+                schwelle: text("schwelle"),
+                rundung: text("rundung"),
+                einzelbelege: text("einzelbelege"),
+            },
+        }
+    }
+
+    fn from_statement(statement: &Statement) -> Self {
+        Self {
+            property: statement.property_id.to_string(),
+            from: statement.from.iso_month(),
+            to: statement.to.iso_month(),
+            letter_date: statement.letter_date.iso(),
+            units: statement.unit_ids.clone(),
+            settings: statement.settings.clone(),
+        }
+    }
+
+    fn validate(&self, units: &[UnitRow]) -> Result<ValidStatement, Vec<String>> {
+        let mut errors = Vec::new();
+        let property_id = self.property.parse().ok();
+        if property_id.is_none() {
+            errors.push("Bitte das Objekt wählen.".into());
+        }
+        let from = Date::parse_month(&self.from);
+        let to = Date::parse_month(&self.to).map(Date::last_of_month);
+        match (from, to) {
+            (None, _) => errors.push("Bitte den ersten Monat des Zeitraums angeben.".into()),
+            (_, None) => errors.push("Bitte den letzten Monat des Zeitraums angeben.".into()),
+            (Some(from), Some(to)) if to < from => {
+                errors.push("Der Zeitraum endet vor seinem Anfang.".into());
+            }
+            (Some(from), Some(to)) if from.months_until(to.add_days(1)) > 12 => {
+                errors.push(
+                    "Der Zeitraum darf höchstens zwölf Monate lang sein (§ 556 Abs. 3 BGB).".into(),
+                );
+            }
+            _ => {}
+        }
+        let letter_date = parse_date(&self.letter_date, "Datum der Schreiben")
+            .map_err(|e| errors.push(e))
+            .ok();
+        if let (Some(date), Some(to)) = (letter_date, to)
+            && date <= to
+        {
+            errors
+                .push("Die Schreiben können erst nach dem Ende des Zeitraums datiert sein.".into());
+        }
+        let unit_ids: Vec<i32> = units
+            .iter()
+            .filter(|u| self.units.contains(&u.id))
+            .map(|u| u.id)
+            .collect();
+        if unit_ids.is_empty() {
+            errors.push("Bitte mindestens eine Einheit wählen.".into());
+        }
+        for (label, text) in [
+            ("Schwelle", &self.settings.schwelle),
+            ("Rundung", &self.settings.rundung),
+        ] {
+            if let Err(message) = parse_amount(text, false) {
+                errors.push(format!("{label}: {message}"));
+            }
+        }
+        match (property_id, from, to, letter_date) {
+            (Some(property_id), Some(from), Some(to), Some(letter_date)) if errors.is_empty() => {
+                Ok(ValidStatement {
+                    property_id,
+                    from,
+                    to,
+                    letter_date,
+                    unit_ids,
+                    settings: self.settings.clone(),
+                })
+            }
+            _ => Err(errors),
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "statement_form.html")]
+struct FormPage {
+    nav: &'static str,
+    errors: Vec<String>,
+    id: Option<i32>,
+    properties: Vec<Choice>,
+    property: Option<Property>,
+    form: StatementForm,
+    units: Vec<UnitChoice>,
+    action: String,
+    back: String,
+    has_letters: bool,
+}
+
+async fn form_page(
+    db: &impl GenericClient,
+    id: Option<i32>,
+    form: StatementForm,
+    errors: Vec<String>,
+) -> PageResult {
+    let properties = model::properties(db).await?;
+    let property = form
+        .property
+        .parse::<i32>()
+        .ok()
+        .and_then(|pid| properties.iter().find(|p| p.id == pid).cloned());
+    let units = match &property {
+        Some(property) => model::units(db, property.id).await?,
+        None => Vec::new(),
+    };
+    let has_letters = match id {
+        Some(id) => !model::letters(db, id).await?.is_empty(),
+        None => false,
+    };
+    render(&FormPage {
+        nav: "nebenkosten",
+        errors,
+        action: match id {
+            Some(id) => format!("{BASE}/abrechnungen/{id}/einstellungen"),
+            None => format!("{BASE}/abrechnungen/neu"),
+        },
+        back: match id {
+            Some(id) => format!("{BASE}/abrechnungen/{id}"),
+            None => format!("{BASE}/"),
+        },
+        id,
+        properties: properties
+            .iter()
+            .map(|p| Choice {
+                value: p.id.to_string(),
+                label: p.name.clone(),
+            })
+            .collect(),
+        units: units
+            .iter()
+            .map(|u| UnitChoice {
+                id: u.id,
+                name: u.name.clone(),
+                kind: u.kind_label(),
+                area: quantity(u.area),
+                checked: form.units.contains(&u.id),
+            })
+            .collect(),
+        property,
+        form,
+        has_letters,
+    })
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct NewQuery {
+    pub objekt: String,
+}
+
+/// Neue Abrechnung: schließt an die letzte des Objekts an, sonst die letzten zwölf Monate
+pub async fn new_form(State(state): State<Shared>, Query(query): Query<NewQuery>) -> PageResult {
+    let db = state.db().await?;
+    let mut form = StatementForm {
+        property: query.objekt.clone(),
+        settings: Settings::defaults(),
+        ..StatementForm::default()
+    };
+    let today = model::today(&**db).await?;
+    form.letter_date = today.iso();
+    if let Ok(property_id) = query.objekt.parse::<i32>() {
+        let units = model::units(&**db, property_id).await?;
+        let last = model::statements(&**db, Some(property_id))
+            .await?
+            .into_iter()
+            .next();
+        let (from, to) = match &last {
+            Some(last) => {
+                let from = last.to.add_days(1);
+                let months = last.from.months_until(last.to.add_days(1)).clamp(1, 12);
+                (from, from.add_months(months).add_days(-1))
+            }
+            None => {
+                let to = today.first_of_month().add_days(-1);
+                (to.add_days(1).add_months(-12), to)
+            }
+        };
+        form.from = from.iso_month();
+        form.to = to.iso_month();
+        match last {
+            Some(last) => {
+                form.units = last.unit_ids;
+                form.settings = last.settings;
+                form.settings.hinweis.clear();
+            }
+            None => {
+                form.units = units
+                    .iter()
+                    .filter(|u| u.is_default())
+                    .map(|u| u.id)
+                    .collect()
+            }
+        }
+    }
+    form_page(&**db, None, form, Vec::new()).await
+}
+
+fn unique_violation(error: &tokio_postgres::Error) -> bool {
+    error.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION)
+}
+
+pub async fn create(State(state): State<Shared>, Form(fields): Form<Fields>) -> PageResult {
+    let db = state.db().await?;
+    let form = StatementForm::from_fields(&fields);
+    // Nur das Objekt gewählt: Formular mit dessen Einheiten und Vorschlägen
+    if field(&fields, "weiter") == "objekt" {
+        return Ok(
+            Redirect::to(&format!("{BASE}/abrechnungen/neu?objekt={}", form.property))
+                .into_response(),
+        );
+    }
+    let property_id = form.property.parse::<i32>().unwrap_or(0);
+    let units = match model::units(&**db, property_id).await {
+        Ok(units) => units,
+        Err(AppError::NotFound) => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    let valid = match form.validate(&units) {
+        Ok(valid) => valid,
+        Err(errors) => return form_page(&**db, None, form, errors).await,
+    };
+    model::property(&**db, valid.property_id).await?;
+    let result = db
+        .query_one(
+            "INSERT INTO operating_costs.statements
+                 (property_id, period_from, period_to, letter_date, unit_ids, settings)
+             VALUES ($1, $2::text::date, $3::text::date, $4::text::date, $5, $6)
+             RETURNING id",
+            &[
+                &valid.property_id,
+                &valid.from.iso(),
+                &valid.to.iso(),
+                &valid.letter_date.iso(),
+                &valid.unit_ids,
+                &serde_json::to_value(&valid.settings)?,
+            ],
+        )
+        .await;
+    let id: i32 = match result {
+        Ok(row) => row.get(0),
+        Err(error) if unique_violation(&error) => {
+            let message =
+                "Für das Objekt gibt es schon eine Abrechnung, die in diesem Monat beginnt."
+                    .to_owned();
+            return form_page(&**db, None, form, vec![message]).await;
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let statement = model::statement(&**db, id).await?;
+    sync_letters(&state, &**db, &statement, false).await?;
+    Ok(redirect_with(
+        &format!("{BASE}/abrechnungen/{id}"),
+        "Abrechnung angelegt. Bitte das Ergebnis prüfen und fehlende Angaben ergänzen.",
+    ))
+}
+
+pub async fn edit_form(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+    let db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    form_page(
+        &**db,
+        Some(id),
+        StatementForm::from_statement(&statement),
+        Vec::new(),
+    )
+    .await
+}
+
+pub async fn update(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(fields): Form<Fields>,
+) -> PageResult {
+    let db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    let mut form = StatementForm::from_fields(&fields);
+    form.property = statement.property_id.to_string();
+    let units = model::units(&**db, statement.property_id).await?;
+    let valid = match form.validate(&units) {
+        Ok(valid) => valid,
+        Err(errors) => return form_page(&**db, Some(id), form, errors).await,
+    };
+    let result = db
+        .execute(
+            "UPDATE operating_costs.statements SET period_from = $2::text::date,
+                 period_to = $3::text::date, letter_date = $4::text::date, unit_ids = $5,
+                 settings = $6, updated_at = now()
+             WHERE id = $1",
+            &[
+                &id,
+                &valid.from.iso(),
+                &valid.to.iso(),
+                &valid.letter_date.iso(),
+                &valid.unit_ids,
+                &serde_json::to_value(&valid.settings)?,
+            ],
+        )
+        .await;
+    match result {
+        Ok(_) => {}
+        Err(error) if unique_violation(&error) => {
+            let message =
+                "Für das Objekt gibt es schon eine Abrechnung, die in diesem Monat beginnt."
+                    .to_owned();
+            return form_page(&**db, Some(id), form, vec![message]).await;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let statement = model::statement(&**db, id).await?;
+    let removed = sync_letters(&state, &**db, &statement, true).await?;
+    let mut notice =
+        "Einstellungen gespeichert. Schon erzeugte Schreiben bitte neu erzeugen.".to_owned();
+    if removed > 0 {
+        notice.push_str(&format!(
+            " {removed} Schreiben an Mietverhältnisse außerhalb des Zeitraums entfernt."
+        ));
+    }
+    Ok(redirect_with(&format!("{BASE}/abrechnungen/{id}"), &notice))
+}
+
+/// Legt für jedes Mietverhältnis im Zeitraum ein Schreiben an, mit Empfänger und Anrede des
+/// letzten Schreibens an diese Mieter. `remove` entfernt Schreiben an Mietverhältnisse, die
+/// nicht mehr dazugehören. Gibt deren Zahl zurück.
+async fn sync_letters(
+    state: &Shared,
+    db: &impl GenericClient,
+    statement: &Statement,
+    remove: bool,
+) -> Result<u64, AppError> {
+    let property = model::property(db, statement.property_id).await?;
+    let contracts: Vec<model::ContractRow> = model::contracts(db, &statement.unit_ids)
+        .await?
+        .into_iter()
+        .filter(|c| {
+            c.calc.start <= statement.to && c.calc.end.is_none_or(|end| end >= statement.from)
+        })
+        .collect();
+    let letters = model::letters(db, statement.id).await?;
+    for contract in &contracts {
+        if letters.iter().any(|l| l.contract_id == contract.id()) {
+            continue;
+        }
+        let (empfaenger, anrede) = match model::last_address(db, contract.id()).await? {
+            Some(address) => address,
+            None => {
+                let place = format!("{} {}", property.postal_code, property.city);
+                let lines: Vec<&str> = [contract.tenant(), property.street.trim(), place.trim()]
+                    .into_iter()
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                (
+                    lines.join("\n"),
+                    "Sehr geehrte Damen und Herren,".to_owned(),
+                )
+            }
+        };
+        let inputs = LetterInput {
+            empfaenger,
+            anrede,
+            anpassung: "auto".into(),
+            hinterlegen: "ja".into(),
+            ..LetterInput::default()
+        };
+        db.execute(
+            "INSERT INTO operating_costs.letters (statement_id, contract_id, inputs, tenant)
+             VALUES ($1, $2, $3, $4) ON CONFLICT (statement_id, contract_id) DO NOTHING",
+            &[
+                &statement.id,
+                &contract.id(),
+                &serde_json::to_value(&inputs)?,
+                &contract.tenant(),
+            ],
+        )
+        .await?;
+    }
+    if !remove {
+        return Ok(0);
+    }
+    let mut removed = 0;
+    for letter in letters
+        .iter()
+        .filter(|l| !contracts.iter().any(|c| c.id() == l.contract_id))
+    {
+        removed += db
+            .execute(
+                "DELETE FROM operating_costs.letters WHERE id = $1",
+                &[&letter.id],
+            )
+            .await?;
+        if !letter.file.is_empty()
+            && let Err(error) = state.files.delete(&letter.file).await
+        {
+            eprintln!("Dateien {} nicht gelöscht: {error:#}", letter.file);
+        }
+    }
+    Ok(removed)
+}
+
+// Seite der Abrechnung
+
+pub struct TotalRow {
+    pub name: String,
+    pub key: String,
+    pub cost: String,
+    pub quantity: String,
+    pub check: String,
+    pub tenants: String,
+    pub vacancy: String,
+}
+
+pub struct PartRow {
+    pub unit: String,
+    pub tenant: String,
+    pub period: String,
+    pub partial: bool,
+    pub cost: String,
+    pub prepayments: String,
+    pub balance: String,
+    /// "nach", "gut" oder ""
+    pub kind: &'static str,
+    pub adjustment: String,
+    pub letter_id: Option<i32>,
+    pub errors: Vec<String>,
+    pub generated: String,
+    pub stale: bool,
+    pub recorded: bool,
+}
+
+pub struct MatrixRow {
+    pub name: String,
+    pub cells: Vec<String>,
+    pub total: String,
+}
+
+pub struct DirectColumn {
+    pub name: String,
+    pub entered: String,
+    pub receipts: String,
+    pub differs: bool,
+}
+
+pub struct DirectRow {
+    pub letter_id: i32,
+    pub tenant: String,
+    pub unit: String,
+    pub values: Vec<(i32, String)>,
+}
+
+#[derive(Template)]
+#[template(path = "statement.html")]
+struct Page {
+    nav: &'static str,
+    notice: String,
+    id: i32,
+    property: Property,
+    period: String,
+    letter_date: String,
+    days: i64,
+    deadline: String,
+    deadline_late: bool,
+    errors: Vec<String>,
+    warnings: Vec<String>,
+    sender_missing: bool,
+    totals: Vec<TotalRow>,
+    sum_cost: String,
+    sum_tenants: String,
+    sum_vacancy: String,
+    parts: Vec<PartRow>,
+    sum_balance_back: String,
+    sum_balance_refund: String,
+    matrix_heads: Vec<String>,
+    matrix: Vec<MatrixRow>,
+    direct_columns: Vec<DirectColumn>,
+    direct_rows: Vec<DirectRow>,
+    ready: usize,
+    generated: usize,
+    letters: usize,
+}
+
+fn signed(balance: i64) -> (&'static str, String) {
+    match balance {
+        b if b < 0 => ("nach", format!("Nachzahlung {}", euro(-b))),
+        b if b > 0 => ("gut", format!("Guthaben {}", euro(b))),
+        _ => ("", euro(0)),
+    }
+}
+
+pub async fn page(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Query(query): Query<NoticeQuery>,
+) -> PageResult {
+    let db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    sync_letters(&state, &**db, &statement, false).await?;
+    let view = View::load(&**db, id).await?;
+    let today = model::today(&**db).await?;
+    let outcome = &view.outcome;
+    let days = outcome.days;
+
+    let mut totals = Vec::new();
+    let (mut sum_cost, mut sum_tenants, mut sum_vacancy) = (0, 0, 0);
+    for position in &view.positions {
+        let Some(total) = outcome.total(position.id) else {
+            continue;
+        };
+        sum_cost += total.billed();
+        sum_tenants += total.tenants;
+        sum_vacancy += total.vacancy;
+        let unit = position.quantity_unit();
+        totals.push(TotalRow {
+            name: position.name.clone(),
+            key: position.key_text(),
+            cost: euro(total.billed()),
+            quantity: total
+                .quantity
+                .map(|q| format!("{} {unit}", quantity(Some(q))))
+                .unwrap_or_default(),
+            check: total
+                .main_meter
+                .map(|q| format!("Hauptzähler {} {unit}", quantity(Some(q))))
+                .unwrap_or_default(),
+            tenants: euro(total.tenants),
+            vacancy: if total.vacancy == 0 {
+                String::new()
+            } else {
+                euro(total.vacancy)
+            },
+        });
+    }
+
+    let mut parts = Vec::new();
+    let (mut back, mut refund) = (0, 0);
+    let (mut ready, mut generated) = (0, 0);
+    for part in &outcome.parts {
+        let letter = part.contract_id.and_then(|c| view.letter_for(c));
+        let tenant = part
+            .contract_id
+            .and_then(|c| view.contract(c))
+            .map_or_else(|| "Leerstand".to_owned(), |c| c.tenant().to_owned());
+        let (kind, balance) = if part.contract_id.is_some() {
+            signed(part.balance)
+        } else {
+            ("", String::new())
+        };
+        if part.contract_id.is_some() {
+            if part.balance < 0 {
+                back -= part.balance;
+            } else {
+                refund += part.balance;
+            }
+        }
+        let errors = letter.map(|l| view.letter_errors(l)).unwrap_or_default();
+        let errors: Vec<String> = errors
+            .into_iter()
+            .filter(|e| !outcome.errors.contains(e))
+            .collect();
+        let adjustment = letter
+            .and_then(|l| view.adjustment(l).ok().flatten())
+            .map(|a| {
+                format!(
+                    "{} → {} ab {}",
+                    euro(a.old),
+                    euro(a.new),
+                    a.from.short_month()
+                )
+            })
+            .unwrap_or_default();
+        // Veraltet: das Schreiben sähe heute anders aus als beim Erzeugen
+        let stale = letter.is_some_and(|l| {
+            l.context.as_ref().is_some_and(|context| {
+                view.letter_errors(l).is_empty()
+                    && view.brief(l).ok().as_ref() != context.get("brief")
+            })
+        });
+        if let Some(l) = letter {
+            if l.generated.is_some() {
+                generated += 1;
+            }
+            if view.letter_errors(l).is_empty() {
+                ready += 1;
+            }
+        }
+        parts.push(PartRow {
+            unit: view.unit_name(part.unit_id),
+            tenant,
+            period: format!("{} – {} ({} Tage)", part.from, part.to, part.days),
+            partial: part.is_partial(days),
+            cost: euro(part.cost),
+            prepayments: if part.contract_id.is_some() {
+                euro(part.prepayments.total)
+            } else {
+                String::new()
+            },
+            balance,
+            kind,
+            adjustment,
+            letter_id: letter.map(|l| l.id),
+            errors,
+            generated: letter.and_then(|l| l.generated.clone()).unwrap_or_default(),
+            stale,
+            recorded: letter.is_some_and(|l| l.recorded),
+        });
+    }
+
+    // Verteilung: Anteil je Position und Abschnitt
+    let matrix_heads = outcome
+        .parts
+        .iter()
+        .map(|part| {
+            let who = part
+                .contract_id
+                .and_then(|c| view.contract(c))
+                .map_or_else(|| "Leerstand".to_owned(), |c| c.tenant().to_owned());
+            format!("{} · {who}", view.unit_name(part.unit_id))
+        })
+        .collect();
+    let mut matrix: Vec<MatrixRow> = view
+        .positions
+        .iter()
+        .filter_map(|position| {
+            let total = outcome.total(position.id)?;
+            Some(MatrixRow {
+                name: position.name.clone(),
+                cells: outcome
+                    .parts
+                    .iter()
+                    .map(|part| {
+                        part.line(position.id)
+                            .map_or_else(String::new, |l| euro(l.share))
+                    })
+                    .collect(),
+                total: euro(total.tenants + total.vacancy),
+            })
+        })
+        .collect();
+    matrix.push(MatrixRow {
+        name: "Kosten".into(),
+        cells: outcome.parts.iter().map(|p| euro(p.cost)).collect(),
+        total: euro(outcome.distributed()),
+    });
+
+    // Einzelbeträge
+    let direct_positions: Vec<&model::PositionRow> = view
+        .positions
+        .iter()
+        .filter(|p| p.key == Key::Direct)
+        .collect();
+    let direct_columns = direct_positions
+        .iter()
+        .map(|position| {
+            let total = outcome.total(position.id);
+            let entered = total.map_or(0, |t| t.tenants + t.vacancy);
+            let receipts = total.filter(|t| !t.prorated.is_empty()).map(|t| t.cost);
+            DirectColumn {
+                name: position.name.clone(),
+                entered: euro(entered),
+                receipts: receipts.map(euro).unwrap_or_default(),
+                differs: receipts.is_some_and(|r| r != entered),
+            }
+        })
+        .collect();
+    let mut direct_rows: Vec<DirectRow> = view
+        .letters
+        .iter()
+        .filter(|l| !direct_positions.is_empty() && view.outcome.part(l.contract_id).is_some())
+        .map(|letter| {
+            let part = view.outcome.part(letter.contract_id);
+            DirectRow {
+                letter_id: letter.id,
+                tenant: view
+                    .contract(letter.contract_id)
+                    .map_or(letter.tenant.clone(), |c| c.tenant().to_owned()),
+                unit: part.map(|p| view.unit_name(p.unit_id)).unwrap_or_default(),
+                values: direct_positions
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.id,
+                            letter
+                                .inputs
+                                .direkt
+                                .get(&p.id.to_string())
+                                .cloned()
+                                .unwrap_or_default(),
+                        )
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    direct_rows.sort_by(|a, b| a.unit.cmp(&b.unit));
+
+    let deadline = view.statement.deadline();
+    render(&Page {
+        nav: "nebenkosten",
+        notice: query.hinweis,
+        id,
+        period: view.statement.period(),
+        letter_date: view.statement.letter_date.to_string(),
+        days,
+        deadline: deadline.to_string(),
+        deadline_late: today.days_until(deadline) <= 60 && generated < view.letters.len(),
+        errors: outcome.errors.clone(),
+        warnings: outcome.warnings.clone(),
+        sender_missing: !view.sender.is_complete(),
+        totals,
+        sum_cost: euro(sum_cost),
+        sum_tenants: euro(sum_tenants),
+        sum_vacancy: euro(sum_vacancy),
+        parts,
+        sum_balance_back: euro(back),
+        sum_balance_refund: euro(refund),
+        matrix_heads,
+        matrix,
+        direct_columns,
+        direct_rows,
+        ready,
+        generated,
+        letters: view.letters.len(),
+        property: view.property.clone(),
+    })
+}
+
+/// Speichert die Einzelbeträge aller Schreiben, Felder `d<Schreiben>_<Position>`
+pub async fn save_direct(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(fields): Form<Fields>,
+) -> PageResult {
+    let mut db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    let positions = model::positions(&**db, statement.property_id).await?;
+    let letters = model::letters(&**db, id).await?;
+    let tx = db.transaction().await?;
+    let mut changed = 0;
+    for letter in &letters {
+        let mut inputs = letter.inputs.clone();
+        for position in positions.iter().filter(|p| p.key == Key::Direct) {
+            let name = format!("d{}_{}", letter.id, position.id);
+            if !fields.iter().any(|(key, _)| *key == name) {
+                continue;
+            }
+            let value = field(&fields, &name).trim().to_owned();
+            if value.is_empty() {
+                inputs.direkt.remove(&position.id.to_string());
+            } else {
+                inputs.direkt.insert(position.id.to_string(), value);
+            }
+        }
+        if inputs.direkt != letter.inputs.direkt {
+            tx.execute(
+                "UPDATE operating_costs.letters SET inputs = $2 WHERE id = $1",
+                &[&letter.id, &serde_json::to_value(&inputs)?],
+            )
+            .await?;
+            changed += 1;
+        }
+    }
+    tx.commit().await?;
+    Ok(redirect_with(
+        &format!("{BASE}/abrechnungen/{id}"),
+        &format!("Einzelbeträge gespeichert ({changed} Schreiben geändert)."),
+    ))
+}
+
+/// Erzeugt alle Schreiben ohne Fehler
+pub async fn generate_all(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+    let mut db = state.db().await?;
+    let view = View::load(&**db, id).await?;
+    let mut done = 0;
+    let mut failed = Vec::new();
+    let mut notes = Vec::new();
+    for letter in &view.letters {
+        match statement::generate(&state, &mut db, &view, letter).await? {
+            Ok(notice) => {
+                done += 1;
+                if notice.contains("Eingangskontrolle") {
+                    notes.push(notice);
+                }
+            }
+            Err(errors) => {
+                let tenant = view
+                    .contract(letter.contract_id)
+                    .map_or(letter.tenant.clone(), |c| c.tenant().to_owned());
+                failed.push(format!(
+                    "{tenant}: {}",
+                    errors.first().cloned().unwrap_or_default()
+                ));
+            }
+        }
+    }
+    let mut notice = format!("{done} Schreiben erzeugt.");
+    if !failed.is_empty() {
+        notice.push_str(&format!(" Nicht erzeugt: {}", failed.join("; ")));
+    }
+    for note in notes
+        .iter()
+        .filter_map(|n| n.split_once(" erzeugt. ").map(|(_, rest)| rest))
+    {
+        notice.push(' ');
+        notice.push_str(note);
+    }
+    Ok(redirect_with(&format!("{BASE}/abrechnungen/{id}"), &notice))
+}
+
+/// Alle erzeugten Schreiben in einem PDF, zum Drucken
+pub async fn pdf(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+    let db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    let property = model::property(&**db, statement.property_id).await?;
+    let mut letters: Vec<(String, String, serde_json::Value, serde_json::Value)> =
+        model::letters(&**db, id)
+            .await?
+            .into_iter()
+            .filter_map(|letter| {
+                let context = letter.context?;
+                let brief = context.get("brief")?.clone();
+                let sender = context.get("absender")?.clone();
+                let unit = brief
+                    .get("einheit")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                let from = brief
+                    .pointer("/mietzeit/von")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                Some((unit, from, brief, sender))
+            })
+            .collect();
+    if letters.is_empty() {
+        return Ok(redirect_with(
+            &format!("{BASE}/abrechnungen/{id}"),
+            "Es gibt noch kein erzeugtes Schreiben.",
+        ));
+    }
+    letters.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let sender = letters[0].3.clone();
+    let briefe = letters.into_iter().map(|(_, _, brief, _)| brief).collect();
+    let tex = state
+        .templates
+        .render("rahmen.tex", &statement::document(&sender, briefe), None)
+        .map_err(|message| AppError::Unavailable(format!("Vorlage: {message}")))?;
+    let pdf = state
+        .builder
+        .build(&tex)
+        .await
+        .map_err(|error| AppError::Unavailable(format!("PDF: {error}")))?;
+    let name = format!(
+        "{}_Betriebskosten_{}",
+        statement.to.iso(),
+        slug(&property.name)
+    );
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("inline; filename=\"{name}.pdf\""),
+            ),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "frame-ancestors 'none'".to_owned(),
+            ),
+        ],
+        pdf,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ExportQuery {
+    pub format: String,
+    /// "details": eine Zeile je Mieter und Kostenposition
+    pub art: String,
+}
+
+const RESULT_COLUMNS: &[&str] = &[
+    "einheit",
+    "mieter",
+    "von",
+    "bis",
+    "tage",
+    "kosten",
+    "vorauszahlungen",
+    "ergebnis",
+    "neue_vorauszahlung",
+    "neu_ab",
+    "erzeugt",
+    "eingetragen",
+];
+
+const DETAIL_COLUMNS: &[&str] = &[
+    "einheit",
+    "mieter",
+    "von",
+    "bis",
+    "position",
+    "schluessel",
+    "menge_gesamt",
+    "menge_anteil",
+    "kosten_gesamt",
+    "anteil",
+];
+
+/// Ergebnis je Mietverhältnis oder alle Anteile, für eine Tabelle
+pub async fn export(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Query(query): Query<ExportQuery>,
+) -> PageResult {
+    let db = state.db().await?;
+    let view = View::load(&**db, id).await?;
+    let outcome = &view.outcome;
+    let who = |contract_id: Option<i32>| {
+        contract_id
+            .and_then(|c| view.contract(c))
+            .map_or_else(|| "Leerstand".to_owned(), |c| c.tenant().to_owned())
+    };
+    let base = format!(
+        "abrechnung-{}-{}",
+        slug(&view.property.name),
+        view.statement.to.iso_month()
+    );
+    if query.art == "details" {
+        let mut table = Table::new(format!("{base}-details"), DETAIL_COLUMNS);
+        for part in &outcome.parts {
+            for position in &view.positions {
+                let (Some(total), Some(line)) =
+                    (outcome.total(position.id), part.line(position.id))
+                else {
+                    continue;
+                };
+                table.rows.push(vec![
+                    Cell::Text(Some(view.unit_name(part.unit_id))),
+                    Cell::Text(Some(who(part.contract_id))),
+                    Cell::Text(Some(part.from.iso())),
+                    Cell::Text(Some(part.to.iso())),
+                    Cell::Text(Some(position.name.clone())),
+                    Cell::Text(Some(position.key_text())),
+                    Cell::Money(total.quantity),
+                    Cell::Money(line.quantity),
+                    Cell::Money(Some(total.billed())),
+                    Cell::Money(Some(line.share)),
+                ]);
+            }
+        }
+        return table.download(&query.format);
+    }
+    let mut table = Table::new(base, RESULT_COLUMNS);
+    for part in &outcome.parts {
+        let letter = part.contract_id.and_then(|c| view.letter_for(c));
+        let adjustment = letter.and_then(|l| view.adjustment(l).ok().flatten());
+        table.rows.push(vec![
+            Cell::Text(Some(view.unit_name(part.unit_id))),
+            Cell::Text(Some(who(part.contract_id))),
+            Cell::Text(Some(part.from.iso())),
+            Cell::Text(Some(part.to.iso())),
+            Cell::Int(Some(part.days)),
+            Cell::Money(Some(part.cost)),
+            Cell::Money(part.contract_id.map(|_| part.prepayments.total)),
+            Cell::Money(part.contract_id.map(|_| part.balance)),
+            Cell::Money(adjustment.as_ref().map(|a| a.new)),
+            Cell::Text(adjustment.as_ref().map(|a| a.from.iso())),
+            Cell::Text(letter.and_then(|l| l.generated.clone())),
+            Cell::Bool(letter.is_some_and(|l| l.recorded)),
+        ]);
+    }
+    table.download(&query.format)
+}
+
+pub async fn delete(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<ConfirmForm>,
+) -> PageResult {
+    let db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    if form.bestaetigt != "ja" {
+        let message = "Zum Löschen bitte „Mit allen Schreiben löschen“ ankreuzen.".to_owned();
+        let form = StatementForm::from_statement(&statement);
+        return form_page(&**db, Some(id), form, vec![message]).await;
+    }
+    let letters = model::letters(&**db, id).await?;
+    db.execute(
+        "DELETE FROM operating_costs.statements WHERE id = $1",
+        &[&id],
+    )
+    .await?;
+    for letter in letters.iter().filter(|l| !l.file.is_empty()) {
+        if let Err(error) = state.files.delete(&letter.file).await {
+            eprintln!("Dateien {} nicht gelöscht: {error:#}", letter.file);
+        }
+    }
+    Ok(redirect_with(
+        &format!("{BASE}/"),
+        &format!("Abrechnung {} gelöscht.", statement.period()),
+    ))
+}

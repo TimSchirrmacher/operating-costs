@@ -1,0 +1,955 @@
+//! Lesen aus der Datenbank: Objekte und Einheiten (properties_reader), Mietverhältnisse und
+//! Sollmieten (rent_check_reader), Kategorien (rules_reader), Umsätze (bank_reader,
+//! categorization_reader), Absender (rent_letters_reader) und die eigenen Tabellen.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use tokio_postgres::{GenericClient, Row, error::SqlState};
+
+use crate::{
+    calc::{self, Key},
+    date::Date,
+    web::AppError,
+};
+
+/// Fehlende Rechte oder Tabellen anderer Services: der Stack ist noch nicht eingerichtet
+pub fn is_missing_access(error: &tokio_postgres::Error) -> bool {
+    [
+        SqlState::INSUFFICIENT_PRIVILEGE,
+        SqlState::UNDEFINED_TABLE,
+        SqlState::INVALID_SCHEMA_NAME,
+        SqlState::UNDEFINED_COLUMN,
+    ]
+    .iter()
+    .any(|code| error.code() == Some(code))
+}
+
+/// Fehler beim Lesen fremder Daten: fehlt das Recht, eine verständliche Seite
+fn foreign(what: &str) -> impl Fn(tokio_postgres::Error) -> AppError + '_ {
+    move |error| {
+        if is_missing_access(&error) {
+            AppError::Unavailable(format!(
+                "{what} sind nicht lesbar. Der Stack richtet die Leserechte ein (db-init); \
+                 nach dem nächsten Start erscheinen sie hier."
+            ))
+        } else {
+            AppError::Internal(error.into())
+        }
+    }
+}
+
+fn date(row: &Row, index: usize) -> Option<Date> {
+    row.get::<_, Option<&str>>(index).and_then(Date::parse)
+}
+
+fn required_date(row: &Row, index: usize) -> Result<Date, AppError> {
+    date(row, index).ok_or_else(|| AppError::Internal(anyhow::anyhow!("Datum unlesbar")))
+}
+
+pub async fn today(db: &impl GenericClient) -> Result<Date, AppError> {
+    let row = db
+        .query_one("SELECT to_char(current_date, 'YYYY-MM-DD')", &[])
+        .await?;
+    required_date(&row, 0)
+}
+
+// Objekte und Einheiten
+
+#[derive(Clone, Debug)]
+pub struct Property {
+    pub id: i32,
+    pub name: String,
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+}
+
+impl Property {
+    /// "Musterstraße 1, 12345 Ort"
+    pub fn address(&self) -> String {
+        let place = format!("{} {}", self.postal_code, self.city);
+        [self.street.trim(), place.trim()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn property_from(row: &Row) -> Property {
+    Property {
+        id: row.get(0),
+        name: row.get(1),
+        street: row.get(2),
+        postal_code: row.get(3),
+        city: row.get(4),
+    }
+}
+
+const PROPERTY_COLUMNS: &str =
+    "id, name, coalesce(street, ''), coalesce(postal_code, ''), coalesce(city, '')";
+
+pub async fn properties(db: &impl GenericClient) -> Result<Vec<Property>, AppError> {
+    let rows = db
+        .query(
+            &format!("SELECT {PROPERTY_COLUMNS} FROM properties.properties ORDER BY name"),
+            &[],
+        )
+        .await
+        .map_err(foreign("Die Objekte"))?;
+    Ok(rows.iter().map(property_from).collect())
+}
+
+pub async fn property(db: &impl GenericClient, id: i32) -> Result<Property, AppError> {
+    let row = db
+        .query_opt(
+            &format!("SELECT {PROPERTY_COLUMNS} FROM properties.properties WHERE id = $1"),
+            &[&id],
+        )
+        .await
+        .map_err(foreign("Die Objekte"))?;
+    row.as_ref().map(property_from).ok_or(AppError::NotFound)
+}
+
+#[derive(Clone, Debug)]
+pub struct UnitRow {
+    pub id: i32,
+    pub name: String,
+    pub kind: String,
+    pub location: String,
+    /// Hundertstel m²
+    pub area: Option<i64>,
+}
+
+impl UnitRow {
+    /// Wohnungen und Gewerbe nehmen an der Abrechnung teil, Stellplätze und Photovoltaik nicht
+    pub fn is_default(&self) -> bool {
+        matches!(self.kind.as_str(), "apartment" | "commercial")
+    }
+
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind.as_str() {
+            "apartment" => "Wohnung",
+            "commercial" => "Gewerbe",
+            "parking" => "Stellplatz",
+            "solar" => "Photovoltaik",
+            _ => "Sonstiges",
+        }
+    }
+
+    pub fn calc(&self) -> calc::Unit {
+        calc::Unit {
+            id: self.id,
+            name: self.name.clone(),
+            area: self.area,
+        }
+    }
+}
+
+pub async fn units(db: &impl GenericClient, property_id: i32) -> Result<Vec<UnitRow>, AppError> {
+    let rows = db
+        .query(
+            "SELECT id, name, kind, coalesce(location, ''), round(area * 100)::bigint
+             FROM properties.units WHERE property_id = $1 ORDER BY name",
+            &[&property_id],
+        )
+        .await
+        .map_err(foreign("Die Einheiten"))?;
+    Ok(rows
+        .iter()
+        .map(|row| UnitRow {
+            id: row.get(0),
+            name: row.get(1),
+            kind: row.get(2),
+            location: row.get(3),
+            area: row.get(4),
+        })
+        .collect())
+}
+
+// Mietverhältnisse
+
+#[derive(Clone, Debug)]
+pub struct ContractRow {
+    pub calc: calc::Contract,
+}
+
+impl ContractRow {
+    pub fn id(&self) -> i32 {
+        self.calc.id
+    }
+
+    pub fn tenant(&self) -> &str {
+        &self.calc.tenant
+    }
+}
+
+/// Mietverhältnisse der Einheiten mit ihren Sollmieten
+pub async fn contracts(
+    db: &impl GenericClient,
+    unit_ids: &[i32],
+) -> Result<Vec<ContractRow>, AppError> {
+    let rows = db
+        .query(
+            "SELECT id, tenant, unit_id, to_char(start_month, 'YYYY-MM-DD'),
+                    to_char(end_month, 'YYYY-MM-DD')
+             FROM rent_check.contracts WHERE unit_id = ANY($1) ORDER BY start_month, id",
+            &[&unit_ids],
+        )
+        .await
+        .map_err(foreign("Die Mietverhältnisse der Eingangskontrolle"))?;
+    let ids: Vec<i32> = rows.iter().map(|row| row.get(0)).collect();
+    let amount_rows = db
+        .query(
+            "SELECT contract_id, to_char(valid_from, 'YYYY-MM-DD'), round(prepayment * 100)::bigint
+             FROM rent_check.amounts WHERE contract_id = ANY($1)
+             ORDER BY contract_id, valid_from",
+            &[&ids],
+        )
+        .await
+        .map_err(foreign("Die Sollmieten der Eingangskontrolle"))?;
+    let mut amounts: BTreeMap<i32, Vec<calc::Amount>> = BTreeMap::new();
+    for row in &amount_rows {
+        if let Some(from) = date(row, 1) {
+            amounts.entry(row.get(0)).or_default().push(calc::Amount {
+                from,
+                prepayment: row.get(2),
+            });
+        }
+    }
+    let mut contracts = Vec::new();
+    for row in &rows {
+        let id: i32 = row.get(0);
+        contracts.push(ContractRow {
+            calc: calc::Contract {
+                id,
+                tenant: row.get(1),
+                unit_id: row.get(2),
+                start: required_date(row, 3)?,
+                end: date(row, 4).map(Date::last_of_month),
+                amounts: amounts.remove(&id).unwrap_or_default(),
+            },
+        });
+    }
+    Ok(contracts)
+}
+
+// Kostenpositionen und Belege
+
+/// Betriebskostenarten nach § 2 BetrKV
+pub const COST_TYPES: [&str; 17] = [
+    "Grundsteuer",
+    "Wasserversorgung",
+    "Entwässerung",
+    "Heizung",
+    "Warmwasser",
+    "Verbundene Heizungs- und Warmwasseranlagen",
+    "Aufzug",
+    "Straßenreinigung und Müllbeseitigung",
+    "Gebäudereinigung und Ungezieferbekämpfung",
+    "Gartenpflege",
+    "Beleuchtung",
+    "Schornsteinreinigung",
+    "Sach- und Haftpflichtversicherung",
+    "Hauswart",
+    "Antenne und Breitbandnetz",
+    "Wäschepflege",
+    "Sonstige Betriebskosten",
+];
+
+pub fn cost_type_label(number: Option<i16>) -> String {
+    number
+        .and_then(|n| usize::try_from(n).ok())
+        .and_then(|n| {
+            COST_TYPES
+                .get(n.wrapping_sub(1))
+                .map(|name| format!("{n}. {name}"))
+        })
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Debug)]
+pub struct PositionRow {
+    pub id: i32,
+    pub name: String,
+    pub key: Key,
+    pub meter_kind: String,
+    pub meter_unit: String,
+    pub cost_type: Option<i16>,
+    pub category_id: Option<i32>,
+    pub sort: i32,
+    pub note: String,
+}
+
+impl PositionRow {
+    pub fn calc(&self) -> calc::Position {
+        calc::Position {
+            id: self.id,
+            name: self.name.clone(),
+            key: self.key,
+            meter_kind: self.meter_kind.clone(),
+        }
+    }
+
+    /// Einheit der Schlüsselmenge
+    pub fn quantity_unit(&self) -> &str {
+        match self.key {
+            Key::Area => "m²",
+            Key::Units => "Einh.",
+            Key::Consumption => &self.meter_unit,
+            Key::Direct => "",
+        }
+    }
+
+    /// "m² Wohnfläche", "m³ Verbrauch", wie im Schreiben
+    pub fn key_text(&self) -> String {
+        match self.key {
+            Key::Area => "m² Wohnfläche".into(),
+            Key::Units => "Wohneinheiten".into(),
+            Key::Consumption => format!("{} Verbrauch", self.meter_unit),
+            Key::Direct => "lt. Abrechnung".into(),
+        }
+    }
+
+    pub fn cost_type_label(&self) -> String {
+        cost_type_label(self.cost_type)
+    }
+}
+
+pub async fn positions(
+    db: &impl GenericClient,
+    property_id: i32,
+) -> Result<Vec<PositionRow>, AppError> {
+    let rows = db
+        .query(
+            "SELECT id, name, key, meter_kind, meter_unit, cost_type, category_id, sort, note
+             FROM operating_costs.positions WHERE property_id = $1 ORDER BY sort, name",
+            &[&property_id],
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|row| PositionRow {
+            id: row.get(0),
+            name: row.get(1),
+            key: Key::parse(row.get(2)).unwrap_or(Key::Area),
+            meter_kind: row.get(3),
+            meter_unit: row.get(4),
+            cost_type: row.get(5),
+            category_id: row.get(6),
+            sort: row.get(7),
+            note: row.get(8),
+        })
+        .collect())
+}
+
+pub async fn position(db: &impl GenericClient, id: i32) -> Result<(i32, PositionRow), AppError> {
+    let row = db
+        .query_opt(
+            "SELECT property_id FROM operating_costs.positions WHERE id = $1",
+            &[&id],
+        )
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let property_id: i32 = row.get(0);
+    let position = positions(db, property_id)
+        .await?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or(AppError::NotFound)?;
+    Ok((property_id, position))
+}
+
+#[derive(Clone, Debug)]
+pub struct CostRow {
+    pub id: i32,
+    pub position_id: i32,
+    pub amount: i64,
+    pub formula: String,
+    pub from: Date,
+    pub to: Date,
+    pub note: String,
+    pub transaction_id: Option<i64>,
+}
+
+impl CostRow {
+    pub fn calc(&self) -> calc::Cost {
+        calc::Cost {
+            id: self.id,
+            position_id: self.position_id,
+            amount: self.amount,
+            from: self.from,
+            to: self.to,
+        }
+    }
+}
+
+pub async fn costs(db: &impl GenericClient, property_id: i32) -> Result<Vec<CostRow>, AppError> {
+    let rows = db
+        .query(
+            "SELECT c.id, c.position_id, round(c.amount * 100)::bigint, c.formula,
+                    to_char(c.service_from, 'YYYY-MM-DD'), to_char(c.service_to, 'YYYY-MM-DD'),
+                    c.note, c.transaction_id
+             FROM operating_costs.costs c
+             JOIN operating_costs.positions p ON p.id = c.position_id
+             WHERE p.property_id = $1
+             ORDER BY c.service_from, c.service_to, c.id",
+            &[&property_id],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(CostRow {
+                id: row.get(0),
+                position_id: row.get(1),
+                amount: row.get(2),
+                formula: row.get(3),
+                from: required_date(row, 4)?,
+                to: required_date(row, 5)?,
+                note: row.get(6),
+                transaction_id: row.get(7),
+            })
+        })
+        .collect()
+}
+
+// Zähler
+
+#[derive(Clone, Debug)]
+pub struct MeterRow {
+    pub id: i32,
+    pub unit_id: Option<i32>,
+    pub kind: String,
+    pub name: String,
+    pub number: String,
+    pub installed: Option<Date>,
+    pub removed: Option<Date>,
+    pub note: String,
+}
+
+impl MeterRow {
+    pub fn calc(&self) -> calc::Meter {
+        calc::Meter {
+            id: self.id,
+            unit_id: self.unit_id,
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+            installed: self.installed,
+            removed: self.removed,
+        }
+    }
+
+    /// "WE1 · Wasser Bad" oder "Hauptzähler · Wasser"
+    pub fn label(&self, units: &[UnitRow]) -> String {
+        let place = self
+            .unit_id
+            .and_then(|id| units.iter().find(|unit| unit.id == id))
+            .map_or_else(|| "Hauptzähler".to_owned(), |unit| unit.name.clone());
+        format!("{place} · {} {}", self.kind, self.name)
+            .trim_end()
+            .to_owned()
+    }
+}
+
+pub async fn meters(db: &impl GenericClient, property_id: i32) -> Result<Vec<MeterRow>, AppError> {
+    let rows = db
+        .query(
+            "SELECT id, unit_id, kind, name, number, to_char(installed, 'YYYY-MM-DD'),
+                    to_char(removed, 'YYYY-MM-DD'), note
+             FROM operating_costs.meters WHERE property_id = $1
+             ORDER BY unit_id NULLS LAST, kind, installed NULLS FIRST, name, id",
+            &[&property_id],
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|row| MeterRow {
+            id: row.get(0),
+            unit_id: row.get(1),
+            kind: row.get(2),
+            name: row.get(3),
+            number: row.get(4),
+            installed: date(row, 5),
+            removed: date(row, 6),
+            note: row.get(7),
+        })
+        .collect())
+}
+
+pub async fn readings(
+    db: &impl GenericClient,
+    property_id: i32,
+) -> Result<Vec<calc::Reading>, AppError> {
+    let rows = db
+        .query(
+            "SELECT r.meter_id, to_char(r.read_on, 'YYYY-MM-DD'), round(r.value * 100)::bigint
+             FROM operating_costs.readings r
+             JOIN operating_costs.meters m ON m.id = r.meter_id
+             WHERE m.property_id = $1 ORDER BY r.read_on, r.meter_id",
+            &[&property_id],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(calc::Reading {
+                meter_id: row.get(0),
+                date: required_date(row, 1)?,
+                value: row.get(2),
+            })
+        })
+        .collect()
+}
+
+// Kategorien und Umsätze
+
+#[derive(Clone, Debug)]
+pub struct Category {
+    pub id: i32,
+    pub name: String,
+    pub property: String,
+    pub cost_type: Option<i16>,
+}
+
+impl Category {
+    pub fn label(&self) -> String {
+        if self.property.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} · {}", self.name, self.property)
+        }
+    }
+}
+
+/// Kategorien mit Zweck Betriebskosten für das Objekt oder ohne Objekt. `None` ohne Leserecht.
+pub async fn categories(
+    db: &impl GenericClient,
+    property: &str,
+) -> Result<Option<Vec<Category>>, AppError> {
+    let rows = match db
+        .query(
+            "SELECT id, name, coalesce(property, ''), cost_type FROM rules.categories
+             WHERE purpose = 'operating_cost'
+               AND (coalesce(property, '') = '' OR lower(property) = lower($1))
+             ORDER BY property NULLS FIRST, cost_type NULLS LAST, name",
+            &[&property],
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if is_missing_access(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Some(
+        rows.iter()
+            .map(|row| Category {
+                id: row.get(0),
+                name: row.get(1),
+                property: row.get(2),
+                cost_type: row.get(3),
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Clone, Debug)]
+pub struct Transaction {
+    pub id: i64,
+    pub date: Date,
+    /// Ausgang negativ
+    pub amount: i64,
+    pub counterparty: String,
+    pub description: String,
+    pub category_id: i32,
+}
+
+/// Umsätze der Kategorien im Zeitraum, die noch kein Beleg sind. `ignored` wählt die
+/// ignorierten statt der offenen. `None` ohne Leserecht.
+pub async fn transactions(
+    db: &impl GenericClient,
+    category_ids: &[i32],
+    from: Date,
+    to: Date,
+    ignored: bool,
+) -> Result<Option<Vec<Transaction>>, AppError> {
+    let rows = match db
+        .query(
+            "SELECT t.id, to_char(t.booking_date, 'YYYY-MM-DD'), round(t.amount * 100)::bigint,
+                    coalesce(t.counterparty_name, ''), t.description, a.category_id
+             FROM categorization.assignments a
+             JOIN bank.transactions t ON t.id = a.transaction_id
+             WHERE a.category_id = ANY($1)
+               AND t.booking_date BETWEEN $2::text::date AND $3::text::date
+               AND NOT EXISTS (SELECT FROM operating_costs.costs c WHERE c.transaction_id = t.id)
+               AND EXISTS (SELECT FROM operating_costs.ignored_transactions i
+                           WHERE i.transaction_id = t.id) = $4
+             ORDER BY t.booking_date DESC, t.id DESC
+             LIMIT 300",
+            &[&category_ids, &from.iso(), &to.iso(), &ignored],
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if is_missing_access(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut transactions = Vec::new();
+    for row in &rows {
+        transactions.push(Transaction {
+            id: row.get(0),
+            date: required_date(row, 1)?,
+            amount: row.get(2),
+            counterparty: row.get(3),
+            description: row.get(4),
+            category_id: row.get(5),
+        });
+    }
+    Ok(Some(transactions))
+}
+
+pub async fn transaction(
+    db: &impl GenericClient,
+    id: i64,
+) -> Result<Option<Transaction>, AppError> {
+    let row = match db
+        .query_opt(
+            "SELECT t.id, to_char(t.booking_date, 'YYYY-MM-DD'), round(t.amount * 100)::bigint,
+                    coalesce(t.counterparty_name, ''), t.description, coalesce(a.category_id, 0)
+             FROM bank.transactions t
+             LEFT JOIN categorization.assignments a ON a.transaction_id = t.id
+             WHERE t.id = $1",
+            &[&id],
+        )
+        .await
+    {
+        Ok(row) => row,
+        Err(error) if is_missing_access(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some(Transaction {
+        id: row.get(0),
+        date: required_date(&row, 1)?,
+        amount: row.get(2),
+        counterparty: row.get(3),
+        description: row.get(4),
+        category_id: row.get(5),
+    }))
+}
+
+// Absender aus rent-letters
+
+#[derive(Clone, Default)]
+pub struct Sender {
+    pub name: String,
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+    pub phone: String,
+    pub email: String,
+    pub iban: String,
+    pub bank: String,
+    pub signature: String,
+    pub plural: bool,
+}
+
+impl Sender {
+    pub fn is_complete(&self) -> bool {
+        [&self.name, &self.street, &self.postal_code, &self.city]
+            .iter()
+            .all(|value| !value.trim().is_empty())
+    }
+
+    pub fn context(&self) -> serde_json::Value {
+        let signature = if self.signature.trim().is_empty() {
+            &self.name
+        } else {
+            &self.signature
+        };
+        serde_json::json!({
+            "name": self.name,
+            "strasse": self.street,
+            "plz": self.postal_code,
+            "ort": self.city,
+            "telefon": self.phone,
+            "email": self.email,
+            "iban": self.iban,
+            "bank": self.bank,
+            "unterschrift": signature,
+            "mehrere": self.plural,
+        })
+    }
+}
+
+/// Der Absender, den rent-letters unter /objekte/schreiben/absender pflegt. Ohne Leserecht leer.
+pub async fn sender(db: &impl GenericClient) -> Result<Sender, AppError> {
+    let row = match db
+        .query_opt(
+            "SELECT name, street, postal_code, city, phone, email, iban, bank, signature, plural
+             FROM rent_letters.sender",
+            &[],
+        )
+        .await
+    {
+        Ok(row) => row,
+        Err(error) if is_missing_access(&error) => return Ok(Sender::default()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(row.map_or_else(Sender::default, |row| Sender {
+        name: row.get(0),
+        street: row.get(1),
+        postal_code: row.get(2),
+        city: row.get(3),
+        phone: row.get(4),
+        email: row.get(5),
+        iban: row.get(6),
+        bank: row.get(7),
+        signature: row.get(8),
+        plural: row.get(9),
+    }))
+}
+
+// Abrechnungen und Schreiben
+
+/// Einstellungen einer Abrechnung, als Text wie im Formular
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Hinweis an alle, z. B. „Zur Information: …“
+    pub hinweis: String,
+    pub text_nachzahlung: String,
+    pub text_guthaben: String,
+    pub gruss: String,
+    /// Nachzahlung, ab der eine höhere Vorauszahlung vorgeschlagen wird
+    pub schwelle: String,
+    /// Die Erhöhung wird auf ein Vielfaches davon abgerundet
+    pub rundung: String,
+    /// "ja": Einzelbelege im Schreiben aufführen
+    pub einzelbelege: String,
+}
+
+impl Settings {
+    pub fn defaults() -> Self {
+        Self {
+            hinweis: String::new(),
+            text_nachzahlung: "Bitte überweisen Sie den Betrag innerhalb von 14 Tagen auf das \
+                               Ihnen bekannte Mietkonto."
+                .into(),
+            text_guthaben: "Bitte teilen Sie mir Ihre aktuelle Kontonummer mit, damit ich die \
+                            Rückzahlung veranlassen kann."
+                .into(),
+            gruss: "Viele Grüße".into(),
+            schwelle: "120,00".into(),
+            rundung: "5,00".into(),
+            einzelbelege: String::new(),
+        }
+    }
+
+    pub fn threshold(&self) -> i64 {
+        crate::format::parse_amount(&self.schwelle, false)
+            .ok()
+            .flatten()
+            .unwrap_or(12_000)
+    }
+
+    pub fn step(&self) -> i64 {
+        crate::format::parse_amount(&self.rundung, false)
+            .ok()
+            .flatten()
+            .filter(|step| *step > 0)
+            .unwrap_or(500)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Statement {
+    pub id: i32,
+    pub property_id: i32,
+    pub from: Date,
+    pub to: Date,
+    pub letter_date: Date,
+    pub unit_ids: Vec<i32>,
+    pub settings: Settings,
+}
+
+impl Statement {
+    /// Ende der Frist nach § 556 Abs. 3 BGB: zwölf Monate nach Ende des Zeitraums
+    pub fn deadline(&self) -> Date {
+        self.to.add_days(1).add_months(12).add_days(-1)
+    }
+
+    pub fn period(&self) -> String {
+        format!("{} – {}", self.from, self.to)
+    }
+}
+
+const STATEMENT_COLUMNS: &str = "id, property_id, to_char(period_from, 'YYYY-MM-DD'),
+    to_char(period_to, 'YYYY-MM-DD'), to_char(letter_date, 'YYYY-MM-DD'), unit_ids, settings";
+
+fn statement_from(row: &Row) -> Result<Statement, AppError> {
+    Ok(Statement {
+        id: row.get(0),
+        property_id: row.get(1),
+        from: required_date(row, 2)?,
+        to: required_date(row, 3)?,
+        letter_date: required_date(row, 4)?,
+        unit_ids: row.get(5),
+        settings: serde_json::from_value(row.get(6)).unwrap_or_default(),
+    })
+}
+
+pub async fn statement(db: &impl GenericClient, id: i32) -> Result<Statement, AppError> {
+    let row = db
+        .query_opt(
+            &format!("SELECT {STATEMENT_COLUMNS} FROM operating_costs.statements WHERE id = $1"),
+            &[&id],
+        )
+        .await?
+        .ok_or(AppError::NotFound)?;
+    statement_from(&row)
+}
+
+/// Abrechnungen eines Objekts oder aller, neueste zuerst
+pub async fn statements(
+    db: &impl GenericClient,
+    property_id: Option<i32>,
+) -> Result<Vec<Statement>, AppError> {
+    let rows = db
+        .query(
+            &format!(
+                "SELECT {STATEMENT_COLUMNS} FROM operating_costs.statements
+                 WHERE $1::integer IS NULL OR property_id = $1
+                 ORDER BY period_from DESC, id DESC"
+            ),
+            &[&property_id],
+        )
+        .await?;
+    rows.iter().map(statement_from).collect()
+}
+
+/// Eingaben je Mietverhältnis, als Text wie im Formular
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LetterInput {
+    pub empfaenger: String,
+    pub anrede: String,
+    /// Einzelbeträge je Kostenposition (ID als Text)
+    pub direkt: BTreeMap<String, String>,
+    /// Abweichende Summe der Vorauszahlungen, leer = laut Sollmieten
+    pub vorauszahlungen: String,
+    pub vorauszahlungen_text: String,
+    /// "auto" (Vorschlag ab der Schwelle), "nein" oder "betrag"
+    pub anpassung: String,
+    pub neue_vorauszahlung: String,
+    /// Monat JJJJ-MM, leer = Monat nach dem Datum des Schreibens
+    pub neue_ab: String,
+    /// "ja": neue Vorauszahlung beim Erzeugen in der Eingangskontrolle eintragen
+    pub hinterlegen: String,
+    pub zusatz: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct LetterRow {
+    pub id: i32,
+    pub statement_id: i32,
+    pub contract_id: i32,
+    pub inputs: LetterInput,
+    pub context: Option<serde_json::Value>,
+    pub tenant: String,
+    pub new_prepayment: Option<i64>,
+    pub new_from: Option<Date>,
+    pub file: String,
+    /// "10.07.2026 14:03"
+    pub generated: Option<String>,
+    pub recorded: bool,
+}
+
+const LETTER_COLUMNS: &str = "id, statement_id, contract_id, inputs, context, tenant,
+    round(new_prepayment * 100)::bigint,
+    to_char(new_prepayment_from, 'YYYY-MM-DD'), file,
+    to_char(generated_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY HH24:MI'), recorded";
+
+fn letter_from(row: &Row) -> LetterRow {
+    LetterRow {
+        id: row.get(0),
+        statement_id: row.get(1),
+        contract_id: row.get(2),
+        inputs: serde_json::from_value(row.get(3)).unwrap_or_default(),
+        context: row.get(4),
+        tenant: row.get(5),
+        new_prepayment: row.get(6),
+        new_from: date(row, 7),
+        file: row.get(8),
+        generated: row.get(9),
+        recorded: row.get(10),
+    }
+}
+
+pub async fn letters(
+    db: &impl GenericClient,
+    statement_id: i32,
+) -> Result<Vec<LetterRow>, AppError> {
+    let rows = db
+        .query(
+            &format!(
+                "SELECT {LETTER_COLUMNS} FROM operating_costs.letters
+                 WHERE statement_id = $1 ORDER BY id"
+            ),
+            &[&statement_id],
+        )
+        .await?;
+    Ok(rows.iter().map(letter_from).collect())
+}
+
+pub async fn letter(db: &impl GenericClient, id: i32) -> Result<LetterRow, AppError> {
+    let row = db
+        .query_opt(
+            &format!("SELECT {LETTER_COLUMNS} FROM operating_costs.letters WHERE id = $1"),
+            &[&id],
+        )
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(letter_from(&row))
+}
+
+/// Empfänger und Anrede des letzten Schreibens an das Mietverhältnis: zuerst eine frühere
+/// Abrechnung, sonst ein Mietanpassungsschreiben aus rent-letters
+pub async fn last_address(
+    db: &impl GenericClient,
+    contract_id: i32,
+) -> Result<Option<(String, String)>, AppError> {
+    let own = db
+        .query_opt(
+            "SELECT inputs->>'empfaenger', inputs->>'anrede' FROM operating_costs.letters
+             WHERE contract_id = $1 AND coalesce(inputs->>'empfaenger', '') <> ''
+             ORDER BY id DESC LIMIT 1",
+            &[&contract_id],
+        )
+        .await?;
+    if let Some(row) = own {
+        return Ok(Some((
+            row.get(0),
+            row.get::<_, Option<String>>(1).unwrap_or_default(),
+        )));
+    }
+    match db
+        .query_opt(
+            "SELECT inputs->>'empfaenger', inputs->>'anrede' FROM rent_letters.letters
+             WHERE contract_id = $1 AND coalesce(inputs->>'empfaenger', '') <> ''
+             ORDER BY id DESC LIMIT 1",
+            &[&contract_id],
+        )
+        .await
+    {
+        Ok(row) => Ok(row.map(|row| {
+            (
+                row.get(0),
+                row.get::<_, Option<String>>(1).unwrap_or_default(),
+            )
+        })),
+        Err(error) if is_missing_access(&error) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}

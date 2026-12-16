@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="toolbar"><h1>{{ title }}</h1></div>
+{% if errors.is_empty() %}
+<div class="notice">
+  <strong>Importiert.</strong>
+  {% for line in summary %}<div>{{ line }}</div>{% endfor %}
+</div>
+{% else %}
+<div class="errors">
+  <div><strong>Nichts importiert.</strong> Bitte die Datei korrigieren und noch einmal hochladen.</div>
+  <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<p><a class="button secondary" href="{{ back }}">Zurück</a></p>
+{% endblock %}

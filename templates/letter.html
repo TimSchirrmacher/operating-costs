@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Abrechnung {{ tenant }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <div>
+    <h1>Abrechnung <span class="muted">· {{ tenant }}</span></h1>
+    <div class="muted">{{ unit }} · {{ property }} · {{ period }}</div>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="/eingang/vertraege/{{ contract_id }}">Mietverhältnis</a>
+    <a class="button secondary" href="/nebenkosten/abrechnungen/{{ statement_id }}">Zur Abrechnung</a>
+  </div>
+</div>
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+{% include "errors.html" %}
+
+<div class="split">
+<div class="panel">
+  <h2>Ergebnis</h2>
+  <dl class="facts">
+    {% for (fact, value) in facts %}<dt>{{ fact }}</dt><dd>{{ value }}</dd>{% endfor %}
+  </dl>
+  {% if !generated.is_empty() %}
+  <p>
+    {% if stale %}<span class="chip late">veraltet</span>{% else %}<span class="chip ok">erzeugt</span>{% endif %} {{ generated }} ·
+    <a href="/nebenkosten/schreiben/{{ id }}/pdf" target="_blank" rel="noopener">PDF ansehen</a> ·
+    <a href="/nebenkosten/schreiben/{{ id }}/pdf?download=1">herunterladen</a> ·
+    <a href="/nebenkosten/schreiben/{{ id }}/tex">LaTeX</a>
+  </p>
+  {% if stale %}<p class="hint">Seit dem Erzeugen hat sich etwas geändert. Bitte neu erzeugen.</p>{% endif %}
+  {% endif %}
+  {% if recorded %}
+  <p><span class="chip ok">eingetragen</span> Die neue Vorauszahlung steht in der Eingangskontrolle.</p>
+  {% else if can_record %}
+  <form method="post" action="/nebenkosten/schreiben/{{ id }}/hinterlegen">
+    <button type="submit" class="secondary">Neue Vorauszahlung jetzt in der Eingangskontrolle eintragen</button>
+  </form>
+  {% endif %}
+</div>
+<div class="panel">
+  <h2>Kosten</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Position</th><th class="num">Gesamt</th><th class="num">Anteil</th><th class="num">Betrag</th></tr></thead>
+    <tbody>
+    {% for l in lines %}
+      <tr>
+        <td>{{ l.name }}<div class="small muted">{{ l.key }}</div></td>
+        <td class="num">{{ l.total }}{% if !l.quantity_total.is_empty() %}<div class="small muted">{{ l.quantity_total }}</div>{% endif %}</td>
+        <td class="num">{{ l.quantity_share }}</td>
+        <td class="num">{{ l.share }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="3">Summe</td><td class="num">{{ cost }}</td></tr></tfoot>
+  </table>
+  </div>
+</div>
+</div>
+
+<form class="panel stack" method="post" action="/nebenkosten/schreiben/{{ id }}">
+  <fieldset>
+    <legend>Brief</legend>
+    <div class="fields">
+      <label class="wide">Empfänger mit Anschrift, eine Zeile je Zeile im Fenster <textarea name="empfaenger" rows="4" required>{{ input.empfaenger }}</textarea></label>
+      <label class="wide">Anrede <input name="anrede" value="{{ input.anrede }}" maxlength="200" required></label>
+      <label class="wide">Zusätzlicher Absatz (optional) <textarea name="zusatz" rows="3">{{ input.zusatz }}</textarea></label>
+    </div>
+  </fieldset>
+
+  {% if !direct.is_empty() %}
+  <fieldset>
+    <legend>Einzelbeträge</legend>
+    <div class="fields">
+      {% for d in direct %}
+      <label>{{ d.name }} in € <input class="amount" name="direkt_{{ d.id }}" value="{{ d.value }}" inputmode="decimal"></label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% endif %}
+
+  <fieldset>
+    <legend>Vorauszahlungen im Zeitraum</legend>
+    <div class="fields">
+      <label>Abweichende Summe in € (optional) <input class="amount" name="vorauszahlungen" value="{{ input.vorauszahlungen }}" inputmode="decimal" placeholder="laut Sollmieten"></label>
+      <label class="wide">Aufstellung im Schreiben bei abweichender Summe <input name="vorauszahlungen_text" value="{{ input.vorauszahlungen_text }}" maxlength="300" placeholder="z. B. 2 × 200,00 € + 10 × 230,00 €"></label>
+    </div>
+    <p class="hint">Laut Sollmieten der Eingangskontrolle: {{ schedule }}. Nur ausfüllen, wenn tatsächlich anders gezahlt wurde.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Neue Vorauszahlung</legend>
+    <label class="check"><input type="radio" name="anpassung" value="auto"{% if input.anpassung != "nein" && input.anpassung != "betrag" %} checked{% endif %}> Vorschlag übernehmen</label>
+    <label class="check"><input type="radio" name="anpassung" value="betrag"{% if input.anpassung == "betrag" %} checked{% endif %}> Eigenen Betrag festlegen</label>
+    <label class="check"><input type="radio" name="anpassung" value="nein"{% if input.anpassung == "nein" %} checked{% endif %}> Keine Anpassung</label>
+    <div class="fields">
+      <label>Eigener Betrag in € im Monat <input class="amount" name="neue_vorauszahlung" value="{{ input.neue_vorauszahlung }}" inputmode="decimal"></label>
+      <label>Ab Monat <input type="month" name="neue_ab" value="{{ input.neue_ab }}" placeholder="{{ default_month }}"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="hinterlegen" value="ja"{% if input.hinterlegen == "ja" %} checked{% endif %}> Beim Erzeugen als Sollmiete in die Eingangskontrolle eintragen</label>
+    <p class="hint">{{ suggestion }} Ohne Monat gilt die neue Vorauszahlung ab {{ default_month }}, dem Monat nach dem Schreiben. Eine Anpassung nach § 560 Abs. 4 BGB ist nur bis zur angemessenen Höhe der zu erwartenden Kosten erlaubt; eine Herabsetzung kann der Mieter verlangen.</p>
+  </fieldset>
+
+  <div class="actions">
+    <button type="submit" name="aktion" value="erzeugen">Speichern und PDF erzeugen</button>
+    <button type="submit" class="secondary" name="aktion" value="speichern">Nur speichern</button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,26 @@
+[package]
+name = "operating-costs"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+askama = "0.14"
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "multipart", "query", "tokio"] }
+base64 = "0.23"
+csv = "1"
+deadpool-postgres = "0.15"
+hmac = "0.13"
+minijinja = { version = "2", features = ["custom_syntax", "loader"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "signal", "time"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

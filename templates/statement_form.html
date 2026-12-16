@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{% if id.is_some() %}Einstellungen der Abrechnung{% else %}Neue Abrechnung{% endif %}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>{% if id.is_some() %}Einstellungen der Abrechnung{% else %}Neue Abrechnung{% endif %}{% match property %}{% when Some with (p) %} <small>{{ p.name }}</small>{% when None %}{% endmatch %}</h1>
+  <div class="actions"><a class="button secondary" href="{{ back }}">Zurück</a></div>
+</div>
+{% include "errors.html" %}
+<form class="panel stack" method="post" action="{{ action }}">
+  {% if id.is_none() %}
+  <div class="fields">
+    <label>Objekt
+      <select name="objekt" required>
+        <option value="">bitte wählen</option>
+        {% for p in properties %}<option value="{{ p.value }}"{% if p.value == form.property %} selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  {% if property.is_none() %}
+  <div class="actions"><button type="submit" name="weiter" value="objekt">Weiter</button></div>
+  {% endif %}
+  {% endif %}
+
+  {% if property.is_some() %}
+  <fieldset>
+    <legend>Zeitraum</legend>
+    <div class="fields">
+      <label>Erster Monat <input type="month" name="von" value="{{ form.from }}" placeholder="JJJJ-MM" required></label>
+      <label>Letzter Monat <input type="month" name="bis" value="{{ form.to }}" placeholder="JJJJ-MM" required></label>
+      <label>Datum der Schreiben <input type="date" name="datum" value="{{ form.letter_date }}" required></label>
+    </div>
+    <p class="hint">Höchstens zwölf Monate. Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Zeitraums zugehen (§ 556 Abs. 3 BGB), sonst sind Nachzahlungen ausgeschlossen.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Einheiten</legend>
+    {% if units.is_empty() %}
+    <p class="hint">Das Objekt hat noch keine Einheiten. Sie werden unter <a href="/objekte/">Objekte</a> angelegt.</p>
+    {% endif %}
+    {% for u in units %}
+    <label class="check"><input type="checkbox" name="einheit" value="{{ u.id }}"{% if u.checked %} checked{% endif %}> {{ u.name }} <span class="muted">· {{ u.kind }}{% if !u.area.is_empty() %} · {{ u.area }} m²{% endif %}</span></label>
+    {% endfor %}
+    <p class="hint">Die gewählten Einheiten teilen sich die Kosten. Für jedes Mietverhältnis darin, das in den Zeitraum fällt, entsteht ein Schreiben; Leerstand trägt der Vermieter.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Texte</legend>
+    <div class="fields">
+      <label class="wide">Bei Nachzahlung <textarea name="text_nachzahlung" rows="2">{{ form.settings.text_nachzahlung }}</textarea></label>
+      <label class="wide">Bei Guthaben <textarea name="text_guthaben" rows="2">{{ form.settings.text_guthaben }}</textarea></label>
+      <label class="wide">Hinweis an alle Mieter (optional), steht unter dem Gruß <textarea name="hinweis" rows="3" placeholder="z. B. Zur Information: Die Grundsteuer ist ab 2025 neu festgesetzt worden.">{{ form.settings.hinweis }}</textarea></label>
+      <label>Gruß <input name="gruss" value="{{ form.settings.gruss }}" maxlength="100"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="einzelbelege" value="ja"{% if form.settings.einzelbelege == "ja" %} checked{% endif %}> Einzelne Belege mit Leistungszeitraum im Schreiben aufführen</label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Anpassung der Vorauszahlung (§ 560 Abs. 4 BGB)</legend>
+    <div class="fields">
+      <label>Vorschlag ab einer Nachzahlung von € <input name="schwelle" value="{{ form.settings.schwelle }}" inputmode="decimal"></label>
+      <label>Erhöhung abrunden auf volle € <input name="rundung" value="{{ form.settings.rundung }}" inputmode="decimal"></label>
+    </div>
+    <p class="hint">Vorschlag: bisherige Vorauszahlung plus Nachzahlung je Monat der Mietzeit, abgerundet. Beispiel: 454,63 € Nachzahlung über 12 Monate ergibt 35 € mehr im Monat. Je Mieter lässt sich der Betrag ändern oder die Anpassung abwählen.</p>
+  </fieldset>
+
+  {% if has_letters %}<p class="hint">Schon erzeugte Schreiben ändern sich erst, wenn sie neu erzeugt werden. Mietverhältnisse, die nicht mehr in den Zeitraum oder die Einheiten fallen, verlieren ihr Schreiben.</p>{% endif %}
+  <div class="actions"><button type="submit">{% if id.is_some() %}Speichern{% else %}Abrechnung anlegen{% endif %}</button></div>
+  {% endif %}
+</form>
+{% match id %}
+{% when Some with (statement_id) %}
+<form class="panel stack" method="post" action="/nebenkosten/abrechnungen/{{ statement_id }}/loeschen">
+  <p class="hint">Löscht die Abrechnung mit allen Eingaben und erzeugten Schreiben. Belege, Ablesungen und eingetragene Vorauszahlungen bleiben.</p>
+  <label class="check"><input type="checkbox" name="bestaetigt" value="ja"> Mit allen Schreiben löschen</label>
+  <div class="actions"><button type="submit" class="danger">Abrechnung löschen</button></div>
+</form>
+{% when None %}
+{% endmatch %}
+{% endblock %}

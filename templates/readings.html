@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ property.name }}: Ablesungen{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>Ablesungen <small>{{ property.name }}</small></h1>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}">Zähler</a>
+    <a class="button secondary" href="/nebenkosten/">Übersicht</a>
+  </div>
+</div>
+{% include "errors.html" %}
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+
+{% if columns.is_empty() %}
+<div class="panel"><p class="hint">Noch keine Zähler. Sie werden unter <a href="/nebenkosten/objekte/{{ property.id }}">Positionen und Zähler</a> angelegt oder beim Import einer Datei mit Ständen.</p></div>
+{% else %}
+<form class="panel stack" id="erfassen" method="post" action="/nebenkosten/objekte/{{ property.id }}/ablesungen">
+  <h2>{% if existing %}Ablesung vom Stichtag ändern{% else %}Ablesung erfassen{% endif %}</h2>
+  <div class="fields">
+    <label>Stichtag (Stand am Ende des Tages) <input type="date" name="datum" value="{{ date }}" required></label>
+  </div>
+  <div class="fields">
+    {% for i in inputs %}
+    <label>{{ i.label }}{% if !i.hint.is_empty() %} <span class="small">({{ i.hint }})</span>{% endif %}
+      <input class="amount" name="z{{ i.id }}" value="{{ i.value }}" inputmode="decimal">
+    </label>
+    {% endfor %}
+  </div>
+  <p class="hint">Leere Felder bleiben ohne Stand. Fehlt der Stand genau am Anfang oder Ende eines Abrechnungszeitraums, wird er aus den Ablesungen davor und danach geschätzt (gleichmäßiger Verbrauch, auf ganze Einheiten gerundet); bis zu 7 Tage daneben gilt der abgelesene Wert.</p>
+  <div class="actions">
+    <button type="submit">Speichern</button>
+    {% if existing %}<a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen">Neuer Stichtag</a>{% endif %}
+  </div>
+</form>
+{% if existing %}
+<form class="actions" method="post" action="/nebenkosten/objekte/{{ property.id }}/ablesungen/loeschen">
+  <input type="hidden" name="datum" value="{{ date }}">
+  <button type="submit" class="link">Alle Stände vom Stichtag löschen</button>
+</form>
+{% endif %}
+
+{% if !rows.is_empty() %}
+<div class="panel">
+  <h2>Alle Stände</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Stichtag</th>{% for c in columns %}<th class="num">{{ c.label }}{% if !c.hint.is_empty() %}<small>{{ c.hint }}</small>{% endif %}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr{% if r.iso == date %} class="selected"{% endif %}>
+        <td class="nowrap"><a href="/nebenkosten/objekte/{{ property.id }}/ablesungen?datum={{ r.iso }}#erfassen">{{ r.date }}</a></td>
+        {% for v in r.values %}<td class="num">{{ v }}</td>{% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+
+<div class="panel exchange">
+  <h2>Export und Import</h2>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen/export">CSV</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen/export?format=json">JSON</a>
+  </div>
+  <form class="actions" method="post" action="/nebenkosten/objekte/{{ property.id }}/ablesungen/import" enctype="multipart/form-data">
+    <input type="file" name="datei" accept=".csv,.json,text/csv,application/json" required>
+    <button type="submit" class="secondary">Importieren</button>
+  </form>
+  <p class="hint">Spalten: einheit (leer oder „Hauptzähler“ für den Hauptzähler), zaehlerart, zaehler, nummer, datum, stand. Bestehende Stände am selben Tag werden überschrieben, unbekannte Zähler angelegt. Bei einem Fehler wird nichts gespeichert.</p>
+</div>
+{% endblock %}

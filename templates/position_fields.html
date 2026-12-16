@@ -1,0 +1,26 @@
+<div class="fields">
+  <label>Name im Schreiben <input name="name" value="{{ position.name }}" maxlength="200" required></label>
+  <label>Umlageschlüssel
+    <select name="schluessel">
+      {% for k in keys %}<option value="{{ k.value }}"{% if k.value == position.schluessel %} selected{% endif %}>{{ k.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Zählerart bei Verbrauch <input name="zaehlerart" value="{{ position.zaehlerart }}" list="zaehlerarten" maxlength="100" placeholder="z. B. Wasser"></label>
+  <label>Mengeneinheit bei Verbrauch <input name="mengeneinheit" value="{{ position.mengeneinheit }}" maxlength="20"></label>
+  <label>Kostenart (§ 2 BetrKV)
+    <select name="kostenart">
+      <option value="">–</option>
+      {% for t in cost_types %}<option value="{{ t.value }}"{% if t.value == position.kostenart %} selected{% endif %}>{{ t.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Kategorie für Belegvorschläge
+    <select name="kategorie">
+      <option value="">–</option>
+      {% for c in categories %}<option value="{{ c.value }}"{% if c.value == position.kategorie %} selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Reihenfolge im Schreiben <input name="reihenfolge" value="{{ position.reihenfolge }}" inputmode="numeric" maxlength="6"></label>
+  <label class="wide">Notiz <input name="notiz" value="{{ position.notiz }}" maxlength="500"></label>
+</div>
+<datalist id="zaehlerarten">{% for k in kinds %}<option value="{{ k }}">{% endfor %}<option value="Wasser"><option value="Warmwasser"><option value="Strom"><option value="Gas"></datalist>
+<p class="hint">Wohnfläche und Wohneinheiten werden nach Tagen der Mietzeit geteilt, Verbrauch nach den Zählerständen der Einheit, Einzelbeträge (z. B. Heizkosten aus der Abrechnung des Dienstleisters) trägt man je Mieter in der Abrechnung ein. Leerstand trägt der Vermieter.</p>

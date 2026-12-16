@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{% if id.is_some() %}Beleg{% else %}Beleg erfassen{% endif %}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>{% if id.is_some() %}Beleg{% else %}Beleg erfassen{% endif %} <small>{{ property.name }}</small></h1>
+  <div class="actions"><a class="button secondary" href="{{ back }}">Zurück</a></div>
+</div>
+{% include "errors.html" %}
+{% match transaction %}
+{% when Some with (t) %}
+<div class="panel">
+  <strong>Aus dem Umsatz</strong>
+  <dl class="facts">
+    <dt>Buchung</dt><dd>{{ t.date }}</dd>
+    <dt>Betrag</dt><dd>{{ t.amount }}</dd>
+    <dt>Empfänger</dt><dd>{{ t.counterparty }}</dd>
+    <dt>Zweck</dt><dd>{{ t.description }}</dd>
+  </dl>
+</div>
+{% when None %}
+{% endmatch %}
+<form class="panel stack" method="post" action="{{ action }}">
+  <input type="hidden" name="umsatz" value="{{ form.umsatz }}">
+  <div class="fields">
+    <label class="wide">Kostenposition
+      <select name="position" required>
+        <option value="">bitte wählen</option>
+        {% for p in positions %}<option value="{{ p.value }}"{% if p.value == form.position %} selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Betrag in € oder Rechnung <input name="betrag" value="{{ form.betrag }}" inputmode="decimal" maxlength="200" required>{% if !preview.is_empty() %}<span>{{ preview }}</span>{% endif %}</label>
+    <label>Leistung von <input type="date" name="von" value="{{ form.von }}" required></label>
+    <label>Leistung bis <input type="date" name="bis" value="{{ form.bis }}" required></label>
+    <label class="wide">Notiz <input name="notiz" value="{{ form.notiz }}" maxlength="500"></label>
+  </div>
+  <p class="hint">Der Leistungszeitraum ist der Zeitraum, für den die Kosten anfallen, nicht das Zahlungsdatum. Überschneidet er den Abrechnungszeitraum nur teilweise, zählt der Anteil nach Tagen. Als Betrag geht auch eine Rechnung wie <code>(237*2,11+156,6)*1,07</code> oder <code>1699,13*85/365</code>; sie bleibt beim Beleg gespeichert. Gutschriften negativ.</p>
+  <div class="actions">
+    <button type="submit">Speichern</button>
+    {% if id.is_none() %}<button type="submit" class="secondary" name="weiter" value="ja">Speichern und nächsten erfassen</button>{% endif %}
+  </div>
+</form>
+{% match id %}
+{% when Some with (cost_id) %}
+<form class="actions" method="post" action="/nebenkosten/kosten/{{ cost_id }}/loeschen">
+  <button type="submit" class="danger">Beleg löschen</button>
+</form>
+{% when None %}
+{% endmatch %}
+{% endblock %}

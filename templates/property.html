@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ property.name }}: Positionen und Zähler{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>{{ property.name }} <small>{{ property.address() }}</small></h1>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten">Belege</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen">Ablesungen</a>
+    <a class="button secondary" href="/nebenkosten/">Übersicht</a>
+  </div>
+</div>
+{% include "errors.html" %}
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+
+<div class="panel">
+  <h2>Kostenpositionen</h2>
+  {% if positions.is_empty() %}
+  <p class="hint">Eine Kostenposition ist eine Zeile der Abrechnung, z. B. Grundsteuer nach Wohnfläche. Belege werden ihr zugeordnet.</p>
+  {% if can_suggest %}
+  <form method="post" action="/nebenkosten/objekte/{{ property.id }}/positionen/vorschlag">
+    <button type="submit">Aus den Betriebskosten-Kategorien anlegen</button>
+    <span class="hint">Je Kategorie eine Position: Wasser und Abwasser nach Verbrauch, Heizung und Warmwasser als Einzelbetrag je Mieter, alles andere nach Wohnfläche.</span>
+  </form>
+  {% endif %}
+  {% else %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Position</th><th>Umlageschlüssel</th><th>Kostenart (§ 2 BetrKV)</th><th>Kategorie</th><th class="num">Belege</th><th class="num">Reihenfolge</th></tr></thead>
+    <tbody>
+    {% for p in positions %}
+      <tr>
+        <td><a href="/nebenkosten/positionen/{{ p.id }}">{{ p.name }}</a>{% if !p.note.is_empty() %}<div class="small muted">{{ p.note }}</div>{% endif %}</td>
+        <td>{{ p.key }}</td>
+        <td>{{ p.cost_type }}</td>
+        <td>{{ p.category }}</td>
+        <td class="num">{{ p.costs }}</td>
+        <td class="num">{{ p.sort }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% if no_categories %}
+  <p class="hint">Die Kategorien aus den Regeln sind nicht lesbar. Belege lassen sich trotzdem von Hand erfassen.</p>
+  {% endif %}
+  <details>
+    <summary>Kostenposition hinzufügen</summary>
+    <form class="stack" method="post" action="/nebenkosten/objekte/{{ property.id }}/positionen">
+      {% include "position_fields.html" %}
+      <div class="actions"><button type="submit">Anlegen</button></div>
+    </form>
+  </details>
+</div>
+
+<div class="split">
+<div class="panel">
+  <h2>Einheiten</h2>
+  <p class="hint">Aus <a href="/objekte/">Objekte</a>. Die Wohnfläche ist der Schlüssel für die Verteilung nach m².</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Einheit</th><th>Art</th><th class="num">Wohnfläche</th></tr></thead>
+    <tbody>
+    {% for u in units %}
+      <tr><td>{{ u.name }}</td><td>{{ u.kind }}</td><td class="num">{% if u.area.is_empty() %}<span class="chip late">fehlt</span>{% else %}{{ u.area }}{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Zähler</h2>
+  {% if meters.is_empty() %}
+  <p class="hint">Zähler braucht es nur für Positionen nach Verbrauch. Mehrere Zähler derselben Art in einer Einheit werden addiert, z. B. Bad und Waschmaschine. Ein Hauptzähler (ohne Einheit) dient nur zur Kontrolle.</p>
+  {% else %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Einheit</th><th>Zähler</th><th>Nummer</th><th>Eingebaut</th><th>Letzter Stand</th></tr></thead>
+    <tbody>
+    {% for m in meters %}
+      <tr>
+        <td>{{ m.unit }}</td>
+        <td><a href="/nebenkosten/zaehler/{{ m.id }}">{{ m.kind }} {{ m.name }}</a></td>
+        <td>{{ m.number }}</td>
+        <td class="nowrap">{{ m.period }}</td>
+        <td class="nowrap">{{ m.last }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <details>
+    <summary>Zähler hinzufügen</summary>
+    <form class="stack" method="post" action="/nebenkosten/objekte/{{ property.id }}/zaehler">
+      {% include "meter_fields.html" %}
+      <div class="actions"><button type="submit">Anlegen</button></div>
+    </form>
+  </details>
+</div>
+</div>
+{% endblock %}

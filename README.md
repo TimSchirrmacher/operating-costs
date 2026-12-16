@@ -1,0 +1,92 @@
+# operating-costs
+
+Betriebskostenabrechnung unter `/nebenkosten/`. Teil von [immobilien-stack](https://github.com/TimSchirrmacher/immobilien-stack). Ersetzt die Excel-Tabelle mit Word-Seriendruck: dieselbe Rechnung, die Schreiben aus LaTeX-Vorlagen.
+
+Ablauf je Objekt:
+
+1. **Kostenpositionen** anlegen, je Zeile der Abrechnung eine, mit Umlageschlüssel und Betriebskostenart nach § 2 BetrKV. Am schnellsten aus den Betriebskosten-Kategorien von [category-rules](https://github.com/TimSchirrmacher/category-rules): Wasser und Entwässerung nach Verbrauch, Heizung und Warmwasser als Einzelbetrag, sonst nach Wohnfläche.
+2. **Belege** mit Leistungszeitraum erfassen. Vorgeschlagen werden die Umsätze der Kategorie einer Position, die noch kein Beleg sind; „Übernehmen“ füllt Betrag, Position und den Zeitraum nach dem letzten Beleg vor, „Ignorieren“ blendet einen Umsatz aus. Als Betrag geht auch eine Rechnung wie `(237*2,11+156,6)*1,07`; sie bleibt beim Beleg stehen. Die Übersicht zeigt je Position die Kosten im Zeitraum und ob die Belege ihn lückenlos abdecken.
+3. **Zähler und Ablesungen**, wenn nach Verbrauch verteilt wird. Mehrere Zähler derselben Art in einer Einheit werden addiert (Bad und Waschmaschine), ein Hauptzähler ohne Einheit dient zur Kontrolle. Ein Zählertausch ist ein ausgebauter und ein neuer Zähler. Stände müssen steigen und in die Einbauzeit fallen.
+4. **Abrechnung** für einen Zeitraum von höchstens zwölf Monaten anlegen, die Einheiten wählen. Für jedes Mietverhältnis darin entsteht ein Schreiben; Empfänger und Anrede kommen aus dem letzten Schreiben an diese Mieter (auch aus [rent-letters](https://github.com/TimSchirrmacher/rent-letters)). Einzelbeträge wie Heizkosten laut Heizkostenabrechnung werden in einer Tabelle für alle Mieter eingetragen.
+5. **Schreiben erzeugen**, einzeln oder alle auf einmal, und als ein PDF drucken. Die Seite der Abrechnung zeigt Ergebnis je Mieter, Verteilung je Position, Leerstand, Fehlendes und veraltete Schreiben.
+
+## Rechnung
+
+Wie in der bisherigen Tabelle:
+
+- Kosten zählen tagesgenau mit dem Teil ihres Leistungszeitraums, der in den Abrechnungszeitraum fällt (Leistungsprinzip). Die Summe einer Position wird erst am Ende auf Cent gerundet.
+- **Wohnfläche** und **Wohneinheiten**: Kosten × Anteil am Schlüssel × Tage der Mietzeit ÷ Tage des Zeitraums. **Verbrauch**: Kosten × Verbrauch der Einheit ÷ Verbrauch aller Einheiten. **Einzelbetrag**: wie eingetragen.
+- Stände genau am Anfang oder Ende eines Abschnitts werden aus den Ablesungen davor und danach geschätzt und auf ganze Einheiten gerundet; bis zu 7 Tage daneben gilt der abgelesene Wert (mit Hinweis).
+- Mieterwechsel teilen eine Einheit in Abschnitte nach den Mietverhältnissen aus [rent-check](https://github.com/TimSchirrmacher/rent-check). Leerstand trägt der Vermieter.
+- Vorauszahlungen aus den Sollmieten der Eingangskontrolle, je Monat der Mietzeit (`2 × 200,00 € + 10 × 230,00 €`); je Mieter lässt sich eine abweichende Summe eintragen.
+- Ergebnis = Vorauszahlungen − Kosten. Nachzahlung oder Guthaben mit dem Text aus den Einstellungen.
+- **Neue Vorauszahlung** (§ 560 Abs. 4 BGB): Vorschlag ab einer Nachzahlung über der Schwelle (Standard 120 €): bisherige Vorauszahlung plus Nachzahlung je Monat, abgerundet auf volle 5 €. Je Mieter: Vorschlag, eigener Betrag oder keine Anpassung; gilt ab dem Monat nach dem Schreiben oder einem gewählten Monat. Mit „eintragen“ steht sie beim Erzeugen als Sollmiete in der Eingangskontrolle (Anlass `prepayment`, mit Vermerk), auch in späteren Sollmieten mit der alten Vorauszahlung.
+- Frist nach § 556 Abs. 3 BGB: zwölf Monate nach Ende des Zeitraums, auf der Übersicht markiert.
+
+Alles mit Tests gegen die Zahlen der Abrechnung 2025/2026 aus der Tabelle.
+
+## Dateien
+
+Datenverzeichnis `/data`, im Stack `/mnt/portainer/immobilien/nebenkosten` auf dem Server (`NEBENKOSTEN_PATH` in immobilien-stack):
+
+```
+abrechnungen/2026/0007_2026-07-10_Betriebskosten_Mustermann.pdf
+abrechnungen/2026/0007_2026-07-10_Betriebskosten_Mustermann.tex
+vorlagen/abrechnung.tex     eigene Vorlage, falls hochgeladen
+```
+
+Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Container `letters-init`. Die Daten jedes erzeugten Schreibens stehen zusätzlich in der Datenbank; daraus entsteht das Gesamt-PDF.
+
+## Export und Import
+
+CSV (Excel) oder JSON: Belege (`position;von;bis;betrag;rechnung;notiz;umsatz`, gleiche Belege werden übersprungen), Ablesungen (`einheit;zaehlerart;zaehler;nummer;datum;stand`, unbekannte Zähler werden angelegt), Ergebnis je Mieter und alle Anteile je Mieter und Position. Ein Import speichert nur, wenn keine Zeile einen Fehler hat.
+
+## Vorlagen
+
+Mitgeliefert in [vorlagen/](vorlagen): `rahmen.tex` (Briefbogen, Schleife über alle Schreiben einer Datei) und `abrechnung.tex` (Anschreiben und Abrechnungsseite). Unter „Vorlagen“ herunterladen, ändern und hochladen; vor dem Speichern werden zwei Beispielabrechnungen gebaut (Nachzahlung mit Anpassung, Guthaben mit Teilzeitraum).
+
+Syntax wie in rent-letters: `<< wert|filter >>`, `<% if … %>`, `<% for … %>`, `<# Kommentar #>`. Werte aus den Daten werden für LaTeX maskiert. Filter: `euro`, `betrag`, `zahl`, `prozent`, `flaeche`, `datum`, `datum_lang`, `monat`, `zeilen`, `absaetze` (Beschreibung in der README von rent-letters).
+
+Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
+
+| Variable | Inhalt |
+|---|---|
+| `absender.*` | Absender aus rent-letters: `name`, `strasse`, `plz`, `ort`, `telefon`, `email`, `iban`, `bank`, `unterschrift`, `mehrere` |
+| `briefe` | Liste der Schreiben, in `rahmen.tex` je eines als `brief` |
+| `brief.datum`, `.empfaenger`, `.anrede`, `.gruss`, `.mieter`, `.einheit` | Brief |
+| `brief.objekt.name`, `.anschrift` | Objekt |
+| `brief.zeitraum.von`, `.bis`, `.tage` | Abrechnungszeitraum |
+| `brief.mietzeit.von`, `.bis`, `.tage`, `.anteilig` | Mietzeit darin |
+| `brief.posten` | Liste: `name`, `art` (`area`, `units`, `consumption`, `direct`), `schluessel`, `zeitanteilig`, `menge_gesamt`, `menge_anteil`, `mengeneinheit`, `gesamt`, `anteil`, `belege` |
+| `posten.belege` | Liste: `text`, `von`, `bis`, `betrag`, `tage`, `tage_gesamt`, `im_zeitraum` |
+| `brief.schluessel_arten` | vorkommende Arten, für die Erläuterung |
+| `brief.kosten`, `.ergebnis`, `.betrag`, `.nachzahlung`, `.guthaben`, `.zahlung` | Ergebnis; `betrag` ohne Vorzeichen, `zahlung` der Text dazu |
+| `brief.vorauszahlungen.betrag`, `.aufstellung`, `.abweichend` | Vorauszahlungen |
+| `brief.anpassung.alt`, `.neu`, `.ab`, `.differenz` | neue Vorauszahlung oder leer |
+| `brief.hinweis`, `.zusatz`, `.einzelbelege` | Hinweis an alle, Absatz je Mieter, Belege aufführen |
+
+## Datenbank
+
+Schema `operating_costs`, siehe [migrations/](migrations): Kostenpositionen, Belege, ignorierte Umsätze, Zähler, Ablesungen, Abrechnungen und Schreiben (Eingaben und Daten beim Erzeugen). Gelesen wird über die Rollen `properties_reader` (Objekte, Einheiten, Flächen), `rent_check_reader` (Mietverhältnisse, Sollmieten), `rules_reader` (Kategorien), `bank_reader` und `categorization_reader` (Umsätze), `rent_letters_reader` (Absender, frühere Empfänger). Neue Vorauszahlungen schreibt der Service über `rent_check_amounts_writer`. Alle Rollen richtet db-init in immobilien-stack ein; fehlt eine, erklärt die Seite, was nicht lesbar ist.
+
+## Konfiguration
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `DB_PASSWORD` | – | Passwort des Datenbank-Users `operating_costs` |
+| `SESSION_SECRET` | – | Prüft das Sitzungs-Cookie des Service [auth](https://github.com/TimSchirrmacher/auth), derselbe Wert wie dort |
+| `LATEX_BUILDER_URL` | `http://latex-builder:8080` | Service, der das PDF baut |
+| `DATA_DIR` | `/data` | Datenverzeichnis, im Stack ein Verzeichnis unter `/mnt` |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | `postgres`, `5432`, `immobilien` | Datenbank |
+| `PORT` | `8080` | Port im Container |
+
+## Neue Version bauen
+
+```sh
+./build.sh "Was sich geändert hat"         # 0.1.0 -> 0.1.1
+./build.sh minor "Neue Funktion"           # 0.1.1 -> 0.2.0
+```
+
+Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhängigkeiten (`cargo audit`), baut und pusht nach `registry.vmtim.uk/operating-costs`, signiert das Image mit cosign und trägt die Version unten im Changelog ein. Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste Version mit `OPERATING_COSTS_TAG`.
+
+## Changelog

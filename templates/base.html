@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} – Immobilien</title>
+<link rel="stylesheet" href="/nebenkosten/static/app.css?v={{ "{:x}"|format(crate::web::CSS_VERSION) }}">
+</head>
+<body>
+<header class="top">
+  <span class="brand">Immobilien</span>
+  <nav>
+    <a href="/umsaetze/">Umsätze</a>
+    <a href="/umsaetze/auswertung">Auswertung</a>
+    <a href="/regeln/">Regeln</a>
+    <a href="/regeln/kategorien">Kategorien</a>
+    <a href="/regeln/buchungen">Buchungen</a>
+    <a href="/eingang/">Eingangskontrolle</a>
+    <a href="/objekte/">Objekte</a>
+    <a href="/nebenkosten/"{% if nav == "nebenkosten" %} class="active"{% endif %}>Nebenkosten</a>
+  </nav>
+  <form class="logout" method="post" action="/auth/abmelden"><button type="submit" class="link">Abmelden</button></form>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

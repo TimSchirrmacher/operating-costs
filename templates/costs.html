@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ property.name }}: Belege{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>Belege <small>{{ property.name }}</small></h1>
+  <div class="actions">
+    <a class="button" href="/nebenkosten/objekte/{{ property.id }}/kosten/neu{% if !position.is_empty() %}?position={{ position }}{% endif %}">Beleg erfassen</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}">Positionen</a>
+    <a class="button secondary" href="/nebenkosten/">Übersicht</a>
+  </div>
+</div>
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+
+<form class="filters panel" method="get" action="/nebenkosten/objekte/{{ property.id }}/kosten">
+  <label>Zeitraum von <input type="date" name="von" value="{{ from }}"></label>
+  <label>bis <input type="date" name="bis" value="{{ to }}"></label>
+  <label>Kostenposition
+    <select name="position">
+      <option value="">alle</option>
+      {% for p in positions %}<option value="{{ p.value }}"{% if p.value == position %} selected{% endif %}>{{ p.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="secondary">Anzeigen</button>
+</form>
+
+{% if summaries.is_empty() %}
+<div class="panel"><p class="hint">Noch keine Kostenpositionen. Bitte zuerst unter <a href="/nebenkosten/objekte/{{ property.id }}">Positionen und Zähler</a> anlegen.</p></div>
+{% else %}
+<div class="panel">
+  <h2>Im Zeitraum <small>{{ days }} Tage, Belege anteilig nach Leistungszeitraum</small></h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Kostenposition</th><th>Schlüssel</th><th class="num">Belege</th><th>Abgedeckt</th><th class="num">Kosten im Zeitraum</th></tr></thead>
+    <tbody>
+    {% for s in summaries %}
+      <tr>
+        <td><a href="/nebenkosten/objekte/{{ property.id }}/kosten?von={{ from }}&amp;bis={{ to }}&amp;position={{ s.id }}">{{ s.name }}</a></td>
+        <td>{{ s.key }}</td>
+        <td class="num">{{ s.count }}</td>
+        <td>{% if s.complete %}<span class="chip ok">ganz</span>{% else if s.count == 0 && s.direct %}<span class="chip off">Einzelbeträge</span>{% else if s.count == 0 %}<span class="chip late">kein Beleg</span>{% else %}<span class="chip late">{{ s.covered }} von {{ days }} Tagen</span>{% endif %}</td>
+        <td class="num">{{ s.amount }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="4">Summe</td><td class="num">{{ total }}</td></tr></tfoot>
+  </table>
+  </div>
+  <p class="hint">Einzelbeträge wie Heizkosten laut Abrechnung des Dienstleisters brauchen keinen Beleg; sie werden je Mieter in der Abrechnung eingetragen.</p>
+</div>
+
+<div class="panel">
+  <h2>Belege</h2>
+  {% if costs.is_empty() %}
+  <p class="hint">Keine Belege im Zeitraum.</p>
+  {% else %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Kostenposition</th><th>Leistungszeitraum</th><th class="num">Betrag</th><th class="num">Davon im Zeitraum</th><th>Rechnung, Notiz</th></tr></thead>
+    <tbody>
+    {% for c in costs %}
+      <tr>
+        <td><a href="/nebenkosten/kosten/{{ c.id }}">{{ c.position }}</a></td>
+        <td class="nowrap">{{ c.service }}</td>
+        <td class="num">{{ c.amount }}</td>
+        <td class="num">{% if c.partial %}{{ c.inside }}{% else %}<span class="muted">ganz</span>{% endif %}</td>
+        <td class="small">{% if !c.formula.is_empty() %}<code>{{ c.formula }}</code> {% endif %}{{ c.note }}{% if c.transaction %} <span class="chip">Umsatz</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="panel">
+  <div class="toolbar">
+    <h2>{% if show_ignored %}Ignorierte Umsätze{% else %}Vorschläge aus den Umsätzen{% endif %}</h2>
+    <div class="actions">
+      {% if show_ignored %}
+      <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten?von={{ from }}&amp;bis={{ to }}">Offene zeigen</a>
+      {% else %}
+      <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten?von={{ from }}&amp;bis={{ to }}&amp;ignoriert=ja">Ignorierte zeigen</a>
+      {% endif %}
+    </div>
+  </div>
+  <p class="hint">{{ suggestion_hint }}</p>
+  {% match suggestions %}
+  {% when Some with (list) %}
+  {% if list.is_empty() %}
+  <p class="hint">Nichts offen.</p>
+  {% else %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Buchung</th><th>Empfänger, Zweck</th><th>Kategorie → Position</th><th class="num">Kosten</th><th></th></tr></thead>
+    <tbody>
+    {% for t in list %}
+      <tr>
+        <td class="nowrap">{{ t.date }}</td>
+        <td><div>{{ t.counterparty }}</div><div class="small muted clip">{{ t.description }}</div></td>
+        <td class="small">{{ t.category }}{% if !t.position.is_empty() %} → {{ t.position }}{% endif %}</td>
+        <td class="num">{{ t.amount }}</td>
+        <td class="nowrap">
+          {% if show_ignored %}
+          <form method="post" action="/nebenkosten/umsaetze/{{ t.id }}/vorschlagen"><input type="hidden" name="zurueck" value="{{ here }}"><button type="submit" class="link">Wieder vorschlagen</button></form>
+          {% else %}
+          <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten/neu?umsatz={{ t.id }}">Übernehmen</a>
+          <form method="post" action="/nebenkosten/umsaetze/{{ t.id }}/ignorieren"><input type="hidden" name="zurueck" value="{{ here }}"><button type="submit" class="link">Ignorieren</button></form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% when None %}
+  {% endmatch %}
+</div>
+
+<div class="panel exchange">
+  <h2>Export und Import</h2>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten/export">CSV</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten/export?format=json">JSON</a>
+  </div>
+  <form class="actions" method="post" action="/nebenkosten/objekte/{{ property.id }}/kosten/import" enctype="multipart/form-data">
+    <input type="file" name="datei" accept=".csv,.json,text/csv,application/json" required>
+    <button type="submit" class="secondary">Importieren</button>
+  </form>
+  <p class="hint">Spalten: position (Name der Kostenposition), von, bis (Leistungszeitraum), betrag, rechnung (optional, z. B. <code>(237*2,11+156,6)*1,07</code>), notiz, umsatz (ID des Umsatzes, optional). Gleiche Belege werden übersprungen, bei einem Fehler wird nichts gespeichert.</p>
+</div>
+{% endblock %}

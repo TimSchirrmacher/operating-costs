@@ -1,0 +1,121 @@
+<#
+  Ein Schreiben: Seite 1 das Anschreiben, danach die Abrechnung als Tabelle. Alle Werte des
+  Schreibens stehen unter brief, der Absender unter absender (siehe README).
+
+  Mindestangaben einer Betriebskostenabrechnung: die Gesamtkosten je Kostenposition, die
+  Umlageschlüssel mit Erläuterung, die Berechnung des Anteils und der Abzug der
+  Vorauszahlungen. Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des
+  Abrechnungszeitraums zugehen (§ 556 Abs. 3 BGB).
+#>
+\setkomavar{date}{<< brief.datum|datum_lang >>}
+\setkomavar{subject}{Betriebskostenabrechnung << brief.zeitraum.von|datum >> -- << brief.zeitraum.bis|datum >>\\[0.3ex]\mdseries << brief.objekt.anschrift >>, << brief.einheit >>}
+\begin{letter}{<< brief.empfaenger|zeilen >>}
+\opening{<< brief.anrede >>}
+
+anbei erhalten Sie Ihre Betriebskostenabrechnung für den Zeitraum vom << brief.mietzeit.von|datum >> bis zum << brief.mietzeit.bis|datum >>.
+
+<% if brief.nachzahlung %>
+Nach Berechnung aller Kosten und unter Berücksichtigung Ihrer Vorauszahlungen ergibt sich für den Abrechnungszeitraum eine \textbf{Nachzahlung in Höhe von << brief.betrag|euro >>}.
+<% elif brief.guthaben %>
+Nach Berechnung aller Kosten und unter Berücksichtigung Ihrer Vorauszahlungen ergibt sich für den Abrechnungszeitraum ein \textbf{Guthaben in Höhe von << brief.betrag|euro >>}.
+<% else %>
+Ihre Vorauszahlungen decken die Kosten genau. Es ergibt sich weder eine Nachzahlung noch ein Guthaben.
+<% endif %>
+<% if brief.zahlung %>
+
+<< brief.zahlung|absaetze >>
+<% endif %>
+<% if brief.anpassung %>
+
+Aufgrund dieser Abrechnung << "passen wir" if absender.mehrere else "passe ich" >> Ihre monatliche Vorauszahlung auf die Betriebskosten nach §~560 Abs.~4 BGB an: Ab dem \textbf{<< brief.anpassung.ab|datum >>} beträgt sie \textbf{<< brief.anpassung.neu|euro >>} statt bisher << brief.anpassung.alt|euro >>. Bitte zahlen Sie ab dann den geänderten Betrag.
+<% endif %>
+<% if brief.zusatz %>
+
+<< brief.zusatz|absaetze >>
+<% endif %>
+
+Die Belege zu dieser Abrechnung können Sie nach Absprache einsehen.
+
+\closing{<< brief.gruss >>}
+<% if brief.hinweis %>
+
+<< brief.hinweis|absaetze >>
+<% endif %>
+
+\clearpage
+{\Large\bfseries Betriebskostenabrechnung << brief.zeitraum.von|datum >> -- << brief.zeitraum.bis|datum >>\par}
+\bigskip
+\begin{tabular}{@{}ll@{}}
+Objekt: & << brief.objekt.anschrift >> \\
+Einheit: & << brief.einheit >> \\
+Mieter: & << brief.mieter >> \\
+Ihr Zeitraum: & << brief.mietzeit.von|datum >> -- << brief.mietzeit.bis|datum >> (<< brief.mietzeit.tage >> von << brief.zeitraum.tage >> Tagen) \\
+\end{tabular}
+<% if brief.mietzeit.anteilig %>
+
+Da Sie die Wohnung nur während eines Teils des Abrechnungszeitraums gemietet haben, wurden die verbrauchsunabhängigen Kosten (mit * gekennzeichnet) zeitanteilig berechnet: << brief.mietzeit.tage >> von << brief.zeitraum.tage >> Tagen.
+<% endif %>
+
+\bigskip
+{\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Verteilung} & \multicolumn{2}{c}{Kosten} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Kostenposition & Schlüssel & Gesamt & Anteil Einheit & Gesamt & Ihr Anteil \\
+\midrule
+<% for p in brief.posten %>
+<< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
+<% endfor %>
+\midrule
+\multicolumn{5}{@{}l}{Ihr Anteil der Betriebskosten} & \textbf{<< brief.kosten|euro >>} \\
+\bottomrule
+\end{tabular}}
+
+\bigskip
+\begin{tabular}{@{}lr@{}}
+Ihre Vorauszahlungen<% if brief.vorauszahlungen.aufstellung %> (<< brief.vorauszahlungen.aufstellung >>)<% endif %> & << brief.vorauszahlungen.betrag|euro >> \\
+Ihr Anteil der tatsächlichen Betriebskosten & << brief.kosten|euro >> \\
+\midrule
+\textbf{Abrechnungsergebnis: <% if brief.nachzahlung %>Nachzahlung<% elif brief.guthaben %>Guthaben<% else %>ausgeglichen<% endif %>} & \textbf{<< brief.betrag|euro >>} \\
+\end{tabular}
+<% if brief.zahlung %>
+
+<< brief.zahlung|absaetze >>
+<% endif %>
+
+\bigskip
+{\footnotesize
+\textbf{Erläuterung der Umlageschlüssel}\par
+<% if "area" in brief.schluessel_arten %>
+m² Wohnfläche: Kosten $\times$ Ihre Wohnfläche $\div$ Wohnfläche aller Einheiten der Abrechnung<% if brief.mietzeit.anteilig %>, dazu $\times$ Ihre Tage $\div$ Tage des Abrechnungszeitraums<% endif %>.\par
+<% endif %>
+<% if "units" in brief.schluessel_arten %>
+Wohneinheiten: Kosten $\div$ Zahl der Einheiten der Abrechnung<% if brief.mietzeit.anteilig %>, dazu $\times$ Ihre Tage $\div$ Tage des Abrechnungszeitraums<% endif %>.\par
+<% endif %>
+<% if "consumption" in brief.schluessel_arten %>
+Verbrauch: Kosten $\times$ Ihr Verbrauch $\div$ Verbrauch aller Einheiten laut Zählerständen. Zwischenstände zum Ein- oder Auszug sind aus den Ablesungen davor und danach geschätzt.\par
+<% endif %>
+<% if "direct" in brief.schluessel_arten %>
+lt. Abrechnung: Ihr Betrag laut gesonderter Abrechnung, zum Beispiel der Heizkostenabrechnung.\par
+<% endif %>
+Kosten mit einem Leistungszeitraum über den Abrechnungszeitraum hinaus zählen tagesgenau mit dem Teil, der in den Abrechnungszeitraum fällt.\par
+}
+<% if brief.einzelbelege %>
+
+\bigskip
+{\footnotesize
+\textbf{Belege im Abrechnungszeitraum}\par
+\begin{tabularx}{\linewidth}{@{}p{2.8cm}Xlrr@{}}
+\toprule
+Kostenposition & Beleg & Leistungszeitraum & Betrag & im Zeitraum \\
+\midrule
+<% for p in brief.posten %>
+<% for b in p.belege %>
+<< p.name >> & << b.text >> & << b.von|datum >> -- << b.bis|datum >> & << b.betrag|euro >> & << b.im_zeitraum|euro >> \\
+<% endfor %>
+<% endfor %>
+\bottomrule
+\end{tabularx}}
+<% endif %>
+\end{letter}
