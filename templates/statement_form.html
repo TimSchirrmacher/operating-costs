@@ -23,7 +23,7 @@
 
   {% if property.is_some() %}
   <fieldset>
-    <legend>Zeitraum<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Höchstens zwölf Monate. Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Zeitraums zugehen (§ 556 Abs. 3 BGB), sonst sind Nachzahlungen ausgeschlossen.</span></span></legend>
+    <legend>Zeitraum<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Vorgeschlagen ist der Standard-Abrechnungszeitraum des Objekts, gepflegt bei den Stammdaten des Objekts unter Objekte. Höchstens zwölf Monate. Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Zeitraums zugehen (§ 556 Abs. 3 BGB), sonst sind Nachzahlungen ausgeschlossen.</span></span></legend>
     <div class="fields">
       <label>Erster Monat <input type="month" name="von" value="{{ form.from }}" placeholder="JJJJ-MM" required></label>
       <label>Letzter Monat <input type="month" name="bis" value="{{ form.to }}" placeholder="JJJJ-MM" required></label>

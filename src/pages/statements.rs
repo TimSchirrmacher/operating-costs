@@ -234,7 +234,8 @@ pub struct NewQuery {
     pub objekt: String,
 }
 
-/// Neue Abrechnung: schließt an die letzte des Objekts an, sonst die letzten zwölf Monate
+/// Neue Abrechnung: schließt an die letzte des Objekts an, sonst der letzte abgelaufene
+/// Zeitraum. Beide folgen dem Standard-Abrechnungszeitraum des Objekts aus den Stammdaten.
 pub async fn new_form(State(state): State<Shared>, Query(query): Query<NewQuery>) -> PageResult {
     let db = state.db().await?;
     let mut form = StatementForm {
@@ -246,20 +247,14 @@ pub async fn new_form(State(state): State<Shared>, Query(query): Query<NewQuery>
     form.letter_date = today.iso();
     if let Ok(property_id) = query.objekt.parse::<i32>() {
         let units = model::units(&**db, property_id).await?;
+        let property = model::property(&**db, property_id).await?;
         let last = model::statements(&**db, Some(property_id))
             .await?
             .into_iter()
             .next();
         let (from, to) = match &last {
-            Some(last) => {
-                let from = last.to.add_days(1);
-                let months = last.from.months_until(last.to.add_days(1)).clamp(1, 12);
-                (from, from.add_months(months).add_days(-1))
-            }
-            None => {
-                let to = today.first_of_month().add_days(-1);
-                (to.add_days(1).add_months(-12), to)
-            }
+            Some(last) => property.period_after(last.to),
+            None => property.last_complete_period(today),
         };
         form.from = from.iso_month();
         form.to = to.iso_month();

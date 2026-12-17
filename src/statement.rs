@@ -686,6 +686,8 @@ pub mod sample {
                 street: "Musterstraße 1".into(),
                 postal_code: "12345".into(),
                 city: "Musterstadt".into(),
+                billing_start: 6,
+                billing_months: 12,
             },
             units: vec![unit(1, "Wohnung 1", 9_096), unit(2, "Wohnung 2", 8_155)],
             statement: Statement {

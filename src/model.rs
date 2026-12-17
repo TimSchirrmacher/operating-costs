@@ -63,9 +63,41 @@ pub struct Property {
     pub street: String,
     pub postal_code: String,
     pub city: String,
+    /// Standard-Abrechnungszeitraum aus properties: erster Monat (1–12) und Länge in Monaten
+    pub billing_start: u32,
+    pub billing_months: u32,
 }
 
 impl Property {
+    /// Abrechnungszeitraum nach dem Standard des Objekts, der den Tag enthält
+    pub fn period_containing(&self, date: Date) -> (Date, Date) {
+        let months = self.billing_months.clamp(1, 12);
+        let start = self.billing_start.clamp(1, 12);
+        let index = i64::from(date.year) * 12 + i64::from(date.month) - 1;
+        let offset = (index - i64::from(start) + 1).rem_euclid(i64::from(months));
+        let first = index - offset;
+        let from = Date {
+            year: i32::try_from(first.div_euclid(12)).unwrap_or(date.year),
+            month: u32::try_from(first.rem_euclid(12)).unwrap_or(0) + 1,
+            day: 1,
+        };
+        let months = i32::try_from(months).unwrap_or(12);
+        (from, from.add_months(months).add_days(-1))
+    }
+
+    /// Letzter Standard-Zeitraum, der vor `today` endet
+    pub fn last_complete_period(&self, today: Date) -> (Date, Date) {
+        let (from, _) = self.period_containing(today);
+        self.period_containing(from.add_days(-1))
+    }
+
+    /// Nächster Zeitraum nach einer Abrechnung bis `last_to`: ab dem Folgetag bis zum Ende des
+    /// Standard-Zeitraums, in den dieser Tag fällt
+    pub fn period_after(&self, last_to: Date) -> (Date, Date) {
+        let from = last_to.add_days(1);
+        (from, self.period_containing(from).1)
+    }
+
     /// "Musterstraße 1, 12345 Ort"
     pub fn address(&self) -> String {
         let place = format!("{} {}", self.postal_code, self.city);
@@ -84,16 +116,20 @@ fn property_from(row: &Row) -> Property {
         street: row.get(2),
         postal_code: row.get(3),
         city: row.get(4),
+        billing_start: u32::try_from(row.get::<_, i32>(5)).unwrap_or(1),
+        billing_months: u32::try_from(row.get::<_, i32>(6)).unwrap_or(12),
     }
 }
 
-const PROPERTY_COLUMNS: &str =
-    "id, name, coalesce(street, ''), coalesce(postal_code, ''), coalesce(city, '')";
+/// Den Abrechnungszeitraum über JSON, damit ein älteres properties ohne die Spalten nicht stört
+const PROPERTY_COLUMNS: &str = "id, name, coalesce(street, ''), coalesce(postal_code, ''),
+    coalesce(city, ''), coalesce((to_jsonb(p) ->> 'billing_start_month')::int, 1),
+    coalesce((to_jsonb(p) ->> 'billing_months')::int, 12)";
 
 pub async fn properties(db: &impl GenericClient) -> Result<Vec<Property>, AppError> {
     let rows = db
         .query(
-            &format!("SELECT {PROPERTY_COLUMNS} FROM properties.properties ORDER BY name"),
+            &format!("SELECT {PROPERTY_COLUMNS} FROM properties.properties p ORDER BY name"),
             &[],
         )
         .await
@@ -104,7 +140,7 @@ pub async fn properties(db: &impl GenericClient) -> Result<Vec<Property>, AppErr
 pub async fn property(db: &impl GenericClient, id: i32) -> Result<Property, AppError> {
     let row = db
         .query_opt(
-            &format!("SELECT {PROPERTY_COLUMNS} FROM properties.properties WHERE id = $1"),
+            &format!("SELECT {PROPERTY_COLUMNS} FROM properties.properties p WHERE id = $1"),
             &[&id],
         )
         .await
@@ -1091,5 +1127,54 @@ pub async fn last_address(
         Ok(found) => Ok(found.map(row)),
         Err(error) if is_missing_access(&error) => Ok(None),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod billing_tests {
+    use super::*;
+
+    fn d(text: &str) -> Date {
+        Date::parse(text).unwrap()
+    }
+
+    fn property(start: u32, months: u32) -> Property {
+        Property {
+            id: 1,
+            name: String::new(),
+            street: String::new(),
+            postal_code: String::new(),
+            city: String::new(),
+            billing_start: start,
+            billing_months: months,
+        }
+    }
+
+    #[test]
+    fn standard_periods() {
+        let calendar = property(1, 12);
+        assert_eq!(
+            calendar.last_complete_period(d("2026-12-17")),
+            (d("2025-01-01"), d("2025-12-31"))
+        );
+        let july = property(7, 12);
+        assert_eq!(
+            july.period_containing(d("2026-03-10")),
+            (d("2025-07-01"), d("2026-06-30"))
+        );
+        assert_eq!(
+            july.last_complete_period(d("2026-12-17")),
+            (d("2025-07-01"), d("2026-06-30"))
+        );
+        // Nach einer abweichenden Abrechnung zurück ins Raster
+        assert_eq!(
+            july.period_after(d("2026-02-28")),
+            (d("2026-03-01"), d("2026-06-30"))
+        );
+        let halves = property(4, 6);
+        assert_eq!(
+            halves.period_containing(d("2026-02-01")),
+            (d("2025-10-01"), d("2026-03-31"))
+        );
     }
 }
