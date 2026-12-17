@@ -65,11 +65,12 @@ impl View {
         let property = model::property(db, statement.property_id).await?;
         let units = model::units(db, property.id).await?;
         let contracts = model::contracts(db, &statement.unit_ids).await?;
+        let source = model::meter_source(db, property.id).await?;
         Ok(Self::compute(Data {
             positions: model::positions(db, property.id).await?,
             costs: model::costs(db, property.id).await?,
-            meters: model::meters(db, property.id).await?,
-            readings: model::readings(db, property.id).await?,
+            meters: source.meters,
+            readings: source.readings,
             letters: model::letters(db, statement.id).await?,
             sender: model::sender(db).await?,
             property,

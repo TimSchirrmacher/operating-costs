@@ -293,6 +293,8 @@ struct PropertyPage {
     kinds: Vec<String>,
     position: PositionForm,
     meter: MeterForm,
+    /// Zähler aus der Zählerverwaltung
+    external: bool,
 }
 
 async fn property_page(
@@ -306,8 +308,11 @@ async fn property_page(
     let property = model::property(db, property_id).await?;
     let units = model::units(db, property_id).await?;
     let positions = model::positions(db, property_id).await?;
-    let meters = model::meters(db, property_id).await?;
-    let readings = model::readings(db, property_id).await?;
+    let model::MeterSource {
+        meters,
+        readings,
+        external,
+    } = model::meter_source(db, property_id).await?;
     let categories = model::categories(db, &property.name).await?;
     let cost_counts: std::collections::HashMap<i32, i64> = db
         .query(
@@ -400,6 +405,7 @@ async fn property_page(
         kinds,
         position,
         meter,
+        external,
         property,
     })
 }
@@ -560,8 +566,9 @@ async fn position_view(
         )
         .await?
         .get(0);
-    let mut kinds: Vec<String> = model::meters(db, property_id)
+    let mut kinds: Vec<String> = model::meter_source(db, property_id)
         .await?
+        .meters
         .into_iter()
         .map(|m| m.kind)
         .collect();

@@ -515,6 +515,80 @@ pub async fn readings(
         .collect()
 }
 
+/// Zähler und Stände eines Objekts für die Abrechnung
+pub struct MeterSource {
+    pub meters: Vec<MeterRow>,
+    pub readings: Vec<calc::Reading>,
+    /// Aus der Zählerverwaltung (Service meters) statt aus den eigenen Tabellen
+    pub external: bool,
+}
+
+/// Hat die Zählerverwaltung Zähler für das Objekt, gelten deren Zähler und Stände
+/// (abgelesen, zu Stichtagen geschätzt und berechnet), sonst die eigenen. Fehlt die Leserolle
+/// `meters_reader` noch, gelten die eigenen.
+pub async fn meter_source(
+    db: &impl GenericClient,
+    property_id: i32,
+) -> Result<MeterSource, AppError> {
+    let rows = match db
+        .query(
+            "SELECT id, unit_id, kind, name, number, to_char(installed, 'YYYY-MM-DD'),
+                    to_char(removed, 'YYYY-MM-DD'), note
+             FROM meters.meters WHERE property_id = $1
+             ORDER BY unit_id NULLS LAST, kind, installed NULLS FIRST, name, id",
+            &[&property_id],
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if is_missing_access(&error) => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    if rows.is_empty() {
+        return Ok(MeterSource {
+            meters: meters(db, property_id).await?,
+            readings: readings(db, property_id).await?,
+            external: false,
+        });
+    }
+    let meters = rows
+        .iter()
+        .map(|row| MeterRow {
+            id: row.get(0),
+            unit_id: row.get(1),
+            kind: row.get(2),
+            name: row.get(3),
+            number: row.get(4),
+            installed: date(row, 5),
+            removed: date(row, 6),
+            note: row.get(7),
+        })
+        .collect();
+    let rows = db
+        .query(
+            "SELECT r.meter_id, to_char(r.read_on, 'YYYY-MM-DD'), round(r.value * 100)::bigint
+             FROM meters.readings r JOIN meters.meters m ON m.id = r.meter_id
+             WHERE m.property_id = $1 ORDER BY r.read_on, r.meter_id",
+            &[&property_id],
+        )
+        .await?;
+    let readings = rows
+        .iter()
+        .map(|row| {
+            Ok(calc::Reading {
+                meter_id: row.get(0),
+                date: required_date(row, 1)?,
+                value: row.get(2),
+            })
+        })
+        .collect::<Result<_, AppError>>()?;
+    Ok(MeterSource {
+        meters,
+        readings,
+        external: true,
+    })
+}
+
 // Kategorien und Umsätze
 
 #[derive(Clone, Debug)]

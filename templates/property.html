@@ -5,7 +5,7 @@
   <h1>{{ property.name }} <small>{{ property.address() }}</small></h1>
   <div class="actions">
     <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten">Belege</a>
-    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen">Ablesungen</a>
+    {% if external %}<a class="button secondary" href="/zaehler/objekte/{{ property.id }}#ablesen">Ablesungen</a>{% else %}<a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/ablesungen">Ablesungen</a>{% endif %}
     <a class="button secondary" href="/nebenkosten/">Übersicht</a>
   </div>
 </div>
@@ -69,8 +69,11 @@
 
 <div class="panel">
   <h2>Zähler<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Zähler braucht es nur für Positionen nach Verbrauch. Mehrere Zähler derselben Art in einer Einheit werden addiert, z. B. Bad und Waschmaschine. Ein Hauptzähler (ohne Einheit) dient nur zur Kontrolle.</span></span></h2>
+  {% if external %}
+  <p class="hint">Die Zähler dieses Objekts stehen in der <a href="/zaehler/objekte/{{ property.id }}">Zählerverwaltung</a>. Die Abrechnung verwendet deren Stände, auch die zu Stichtagen geschätzten und die berechneten.</p>
+  {% endif %}
   {% if meters.is_empty() %}
-  <p class="hint">Noch keine Zähler.</p>
+  <p class="hint">Noch keine Zähler. Zähler und Ablesungen lassen sich auch in der <a href="/zaehler/objekte/{{ property.id }}">Zählerverwaltung</a> pflegen, dann gelten deren Stände.</p>
   {% else %}
   <div class="table-wrap">
   <table>
@@ -79,7 +82,7 @@
     {% for m in meters %}
       <tr>
         <td>{{ m.unit }}</td>
-        <td><a href="/nebenkosten/zaehler/{{ m.id }}">{{ m.kind }} {{ m.name }}</a></td>
+        <td><a href="{% if external %}/zaehler/zaehler/{% else %}/nebenkosten/zaehler/{% endif %}{{ m.id }}">{{ m.kind }} {{ m.name }}</a></td>
         <td>{{ m.number }}</td>
         <td class="nowrap">{{ m.period }}</td>
         <td class="nowrap">{{ m.last }}</td>
@@ -89,6 +92,7 @@
   </table>
   </div>
   {% endif %}
+  {% if !external %}
   <details>
     <summary>Zähler hinzufügen</summary>
     <form class="stack" method="post" action="/nebenkosten/objekte/{{ property.id }}/zaehler">
@@ -96,6 +100,7 @@
       <div class="actions"><button type="submit">Anlegen</button></div>
     </form>
   </details>
+  {% endif %}
 </div>
 </div>
 {% endblock %}
