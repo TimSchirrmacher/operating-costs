@@ -153,6 +153,7 @@ pub fn router() -> Router<Shared> {
         )
         .route("/nebenkosten/health", get(web::health))
         .route("/nebenkosten/static/app.css", get(web::css))
+        .route("/nebenkosten/static/favicon.svg", get(web::favicon))
 }
 
 pub fn redirect_with(path: &str, notice: &str) -> Response {

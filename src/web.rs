@@ -235,6 +235,11 @@ pub async fn css() -> Response {
     static_file("text/css; charset=utf-8", include_str!("../static/app.css"))
 }
 
+/// Symbol im Browser-Tab: ein Haus
+pub async fn favicon() -> Response {
+    static_file("image/svg+xml", include_str!("../static/favicon.svg"))
+}
+
 fn static_file(content_type: &'static str, body: &'static str) -> Response {
     (
         [

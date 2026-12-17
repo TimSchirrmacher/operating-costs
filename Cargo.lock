@@ -663,6 +663,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "operating-costs"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "askama",
+ "axum",
+ "base64",
+ "csv",
+ "deadpool-postgres",
+ "hmac",
+ "minijinja",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -795,25 +814,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags",
-]
-
-[[package]]
-name = "operating-costs"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "askama",
- "axum",
- "base64",
- "csv",
- "deadpool-postgres",
- "hmac",
- "minijinja",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-postgres",
 ]
 
 [[package]]
