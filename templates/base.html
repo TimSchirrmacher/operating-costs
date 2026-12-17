@@ -20,7 +20,12 @@
       </div>
     </div>
     <a href="/eingang/">Eingangskontrolle</a>
-    <a href="/objekte/">Objekte</a>
+    <div class="menu">
+      <a href="/objekte/" aria-haspopup="true">Objekte</a>
+      <div class="submenu">
+        <a href="/vertraege/">Mietverträge</a>
+      </div>
+    </div>
     <a href="/nebenkosten/"{% if nav == "nebenkosten" %} class="active"{% endif %}>Nebenkosten</a>
     <a href="/aufgaben/">Aufgaben</a>
   </nav>
