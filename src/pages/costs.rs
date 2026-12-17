@@ -63,7 +63,8 @@ pub struct CostView {
 }
 
 pub struct Suggestion {
-    pub id: i64,
+    /// Schlüssel des Umsatzes oder Teils, "123" oder "123-2"
+    pub id: String,
     pub date: String,
     pub amount: String,
     pub counterparty: String,
@@ -221,7 +222,7 @@ pub async fn page(
                     transactions
                         .iter()
                         .map(|t| Suggestion {
-                            id: t.id,
+                            id: t.key(),
                             date: t.date.to_string(),
                             amount: euro(-t.amount),
                             counterparty: t.counterparty.clone(),
@@ -297,6 +298,7 @@ struct ValidCost {
     to: Date,
     note: String,
     transaction_id: Option<i64>,
+    transaction_part: i16,
 }
 
 impl CostForm {
@@ -313,7 +315,7 @@ impl CostForm {
             notiz: cost.note.clone(),
             umsatz: cost
                 .transaction_id
-                .map(|t| t.to_string())
+                .map(|t| model::transaction_key(t, cost.transaction_part))
                 .unwrap_or_default(),
             weiter: String::new(),
         }
@@ -351,7 +353,7 @@ impl CostForm {
         {
             errors.push("Das Ende der Leistung liegt vor ihrem Anfang.".into());
         }
-        let transaction_id = self.umsatz.trim().parse().ok();
+        let transaction = model::parse_transaction_key(&self.umsatz);
         match (position_id, amount, from, to) {
             (Some(position_id), Some(amount), Some(from), Some(to)) if errors.is_empty() => {
                 Ok(ValidCost {
@@ -365,7 +367,8 @@ impl CostForm {
                     from,
                     to,
                     note: self.notiz.trim().to_owned(),
-                    transaction_id,
+                    transaction_id: transaction.map(|(id, _)| id),
+                    transaction_part: transaction.map_or(0, |(_, part)| part),
                 })
             }
             _ => Err(errors),
@@ -416,10 +419,7 @@ async fn cost_page(
 ) -> PageResult {
     let property = model::property(db, property_id).await?;
     let positions = model::positions(db, property_id).await?;
-    let transaction = match form.umsatz.trim().parse::<i64>() {
-        Ok(tid) => model::transaction(db, tid).await?,
-        Err(_) => None,
-    };
+    let transaction = model::transaction(db, &form.umsatz).await?;
     let preview = match formula::evaluate(&form.betrag) {
         Ok(Some(amount)) if formula::is_formula(&form.betrag) => format!("= {}", euro(amount)),
         _ => String::new(),
@@ -479,10 +479,8 @@ pub async fn new_form(
         ..CostForm::default()
     };
     let mut booked = None;
-    if let Ok(tid) = query.umsatz.trim().parse::<i64>()
-        && let Some(t) = model::transaction(&**db, tid).await?
-    {
-        form.umsatz = t.id.to_string();
+    if let Some(t) = model::transaction(&**db, &query.umsatz).await? {
+        form.umsatz = t.key();
         form.betrag = amount_input(-t.amount);
         form.notiz = [t.counterparty.trim(), t.description.trim()]
             .into_iter()
@@ -538,8 +536,10 @@ pub async fn create(
     let result = db
         .execute(
             "INSERT INTO operating_costs.costs
-                 (position_id, amount, formula, service_from, service_to, note, transaction_id)
-             VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7)",
+                 (position_id, amount, formula, service_from, service_to, note, transaction_id,
+                  transaction_part)
+             VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7,
+                     $8)",
             &[
                 &cost.position_id,
                 &cost.amount,
@@ -548,6 +548,7 @@ pub async fn create(
                 &cost.to.iso(),
                 &cost.note,
                 &cost.transaction_id,
+                &cost.transaction_part,
             ],
         )
         .await;
@@ -677,14 +678,15 @@ fn back_to(form: &BackForm) -> String {
 
 pub async fn ignore(
     State(state): State<Shared>,
-    Path(id): Path<i64>,
+    Path(key): Path<String>,
     Form(form): Form<BackForm>,
 ) -> PageResult {
+    let (id, part) = model::parse_transaction_key(&key).ok_or(AppError::NotFound)?;
     let db = state.db().await?;
     db.execute(
-        "INSERT INTO operating_costs.ignored_transactions (transaction_id) VALUES ($1)
+        "INSERT INTO operating_costs.ignored_transactions (transaction_id, part) VALUES ($1, $2)
          ON CONFLICT DO NOTHING",
-        &[&id],
+        &[&id, &part],
     )
     .await?;
     Ok(redirect_with(
@@ -695,13 +697,14 @@ pub async fn ignore(
 
 pub async fn unignore(
     State(state): State<Shared>,
-    Path(id): Path<i64>,
+    Path(key): Path<String>,
     Form(form): Form<BackForm>,
 ) -> PageResult {
+    let (id, part) = model::parse_transaction_key(&key).ok_or(AppError::NotFound)?;
     let db = state.db().await?;
     db.execute(
-        "DELETE FROM operating_costs.ignored_transactions WHERE transaction_id = $1",
-        &[&id],
+        "DELETE FROM operating_costs.ignored_transactions WHERE transaction_id = $1 AND part = $2",
+        &[&id, &part],
     )
     .await?;
     Ok(redirect_with(
@@ -740,7 +743,12 @@ pub async fn export(
             Cell::Money(Some(cost.amount)),
             Cell::Text(Some(cost.formula)),
             Cell::Text(Some(cost.note)),
-            Cell::Int(cost.transaction_id),
+            match cost.transaction_id {
+                Some(id) if cost.transaction_part > 0 => {
+                    Cell::Text(Some(model::transaction_key(id, cost.transaction_part)))
+                }
+                id => Cell::Int(id),
+            },
         ]);
     }
     table.download(&query.format)
@@ -763,7 +771,10 @@ pub async fn import(
         .iter()
         .map(|c| (c.position_id, c.from, c.to, c.amount))
         .collect();
-    let mut used: Vec<i64> = existing.iter().filter_map(|c| c.transaction_id).collect();
+    let mut used: Vec<(i64, i16)> = existing
+        .iter()
+        .filter_map(|c| Some((c.transaction_id?, c.transaction_part)))
+        .collect();
     let mut new = Vec::new();
     let mut skipped = 0;
     for record in &records {
@@ -801,12 +812,13 @@ pub async fn import(
             }
         };
         let key = (cost.position_id, cost.from, cost.to, cost.amount);
-        if seen.contains(&key) || cost.transaction_id.is_some_and(|t| used.contains(&t)) {
+        let link = cost.transaction_id.map(|t| (t, cost.transaction_part));
+        if seen.contains(&key) || link.is_some_and(|t| used.contains(&t)) {
             skipped += 1;
             continue;
         }
         seen.push(key);
-        used.extend(cost.transaction_id);
+        used.extend(link);
         new.push(cost);
     }
     if outcome.is_ok() {
@@ -814,8 +826,10 @@ pub async fn import(
         for cost in &new {
             tx.execute(
                 "INSERT INTO operating_costs.costs
-                     (position_id, amount, formula, service_from, service_to, note, transaction_id)
-                 VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7)",
+                     (position_id, amount, formula, service_from, service_to, note, transaction_id,
+                      transaction_part)
+                 VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7,
+                         $8)",
                 &[
                     &cost.position_id,
                     &cost.amount,
@@ -824,6 +838,7 @@ pub async fn import(
                     &cost.to.iso(),
                     &cost.note,
                     &cost.transaction_id,
+                    &cost.transaction_part,
                 ],
             )
             .await?;
@@ -855,6 +870,7 @@ mod tests {
             to: d(to),
             note: String::new(),
             transaction_id: None,
+            transaction_part: 0,
         }
     }
 

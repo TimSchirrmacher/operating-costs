@@ -660,6 +660,7 @@ pub mod sample {
             to: d(to),
             note: format!("Beleg {id} – Abschlag_1"),
             transaction_id: None,
+            transaction_part: 0,
         };
         let meter = |id: i32, unit_id: i32| MeterRow {
             id,

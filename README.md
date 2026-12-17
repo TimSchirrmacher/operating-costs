@@ -10,6 +10,8 @@ Ablauf je Objekt:
 4. **Abrechnung** für einen Zeitraum von höchstens zwölf Monaten anlegen, die Einheiten wählen. Für jedes Mietverhältnis darin entsteht ein Schreiben; Empfänger und Anrede kommen aus dem letzten Schreiben an diese Mieter (auch aus [rent-letters](https://github.com/TimSchirrmacher/rent-letters)), die Anrede nur bei gleicher Sprache. Die Sprache (Deutsch oder Englisch) kommt aus dem Mietverhältnis in rent-check und lässt sich je Schreiben ändern; englische Schreiben nutzen die englischen Texte der Abrechnung (Zahlungshinweise, Hinweis, Gruß, mit englischen Vorgaben). Einzelbeträge wie Heizkosten laut Heizkostenabrechnung werden in einer Tabelle für alle Mieter eingetragen.
 5. **Schreiben erzeugen**, einzeln oder alle auf einmal, und als ein PDF drucken. Die Seite der Abrechnung zeigt Ergebnis je Mieter, Verteilung je Position, Leerstand, Fehlendes und veraltete Schreiben.
 
+
+Aufgeteilte Umsätze aus [receipts](https://github.com/TimSchirrmacher/receipts) werden je Teil als Beleg vorgeschlagen, jeder in der Kategorie seines Teils (Schlüssel `123-2` = zweiter Teil von Umsatz 123). Ist ein Umsatz schon im Ganzen Beleg, werden seine Teile nicht mehr vorgeschlagen. Ohne Rolle `receipts_reader` bleibt es bei ganzen Umsätzen.
 ## Rechnung
 
 Wie in der bisherigen Tabelle:

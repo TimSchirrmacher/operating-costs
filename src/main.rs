@@ -23,7 +23,10 @@ Verwendung: operating-costs <Befehl>
   run      Weboberfläche starten (Standard)
   health   Fehlercode 1, wenn die Oberfläche nicht antwortet";
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_transaction_parts.sql"),
+];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
