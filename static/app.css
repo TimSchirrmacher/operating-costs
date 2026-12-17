@@ -56,7 +56,34 @@ header.top {
 
 .brand { font-weight: 650; }
 
-nav { display: flex; gap: 4px; overflow-x: auto; }
+nav { display: flex; gap: 4px; }
+
+/* Untermenü: per Maus oder Tastatur aufklappen, auf Touch-Geräten liegen die Einträge in der Leiste. */
+nav .menu { position: relative; display: flex; }
+nav .menu > a::after { content: " ▾"; font-size: 11px; }
+nav .submenu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 30;
+    min-width: 170px;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+nav .menu:hover .submenu, nav .menu:focus-within .submenu { display: flex; }
+
+@media (hover: none) {
+    nav { overflow-x: auto; }
+    nav .menu, nav .submenu { display: contents; }
+    nav .menu > a::after { content: none; }
+    nav .menu:has(.submenu a.active) > a.active { background: none; color: var(--muted); font-weight: 400; }
+}
 
 nav a {
     padding: 6px 10px;
