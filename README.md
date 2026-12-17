@@ -91,6 +91,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.1.1 (2026-12-17)
+
+- Lange Hinweistexte hinter ?-Icons, die Erklärung erscheint beim Darüberfahren oder Antippen
+
 ### 0.1.0 (2026-12-16)
 
 - Erste Version: Kostenpositionen, Belege aus den Umsätzen, Zähler und Ablesungen, Abrechnung mit LaTeX-Schreiben, neue Vorauszahlung in die Eingangskontrolle
