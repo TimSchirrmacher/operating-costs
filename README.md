@@ -92,6 +92,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.4.1 (2026-12-17)
+
+- Header: Schriftzug Immobilien entfernt
+
 ### 0.4.0 (2026-12-17)
 
 - Neue Abrechnungen folgen dem Standard-Abrechnungszeitraum des Objekts aus den Stammdaten; Menü: Manuelle Buchungen unter Umsätze
