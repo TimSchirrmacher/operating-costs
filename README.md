@@ -92,6 +92,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.3.0 (2026-12-17)
+
+- Hat die Zählerverwaltung (/zaehler/) Zähler für ein Objekt, rechnet die Abrechnung mit deren Ständen, auch geschätzten und berechneten; Menü Objekte → Zähler
+
 ### 0.2.1 (2026-12-17)
 
 - Menü Objekte mit Untermenü Mietverträge
