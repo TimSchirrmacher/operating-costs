@@ -92,6 +92,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.4.2 (2026-12-17)
+
+- Menü: Rauchmelder unter Objekte, Postfach unter Aufgaben
+
 ### 0.4.1 (2026-12-17)
 
 - Header: Schriftzug Immobilien entfernt
