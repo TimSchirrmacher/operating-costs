@@ -92,6 +92,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.4.0 (2026-12-17)
+
+- Neue Abrechnungen folgen dem Standard-Abrechnungszeitraum des Objekts aus den Stammdaten; Menü: Manuelle Buchungen unter Umsätze
+
 ### 0.3.0 (2026-12-17)
 
 - Hat die Zählerverwaltung (/zaehler/) Zähler für ein Objekt, rechnet die Abrechnung mit deren Ständen, auch geschätzten und berechneten; Menü Objekte → Zähler
