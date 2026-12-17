@@ -92,6 +92,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.2.1 (2026-12-17)
+
+- Menü Objekte mit Untermenü Mietverträge
+
 ### 0.2.0 (2026-12-17)
 
 - Englische Abrechnungen: Vorlage abrechnung.en.tex, englische Texte und Vorgaben, Sprache aus dem Mietverhältnis und je Schreiben wählbar
