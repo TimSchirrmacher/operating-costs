@@ -1,0 +1,123 @@
+<#
+  One letter in English: page 1 the cover letter, then the statement as a table. All values of
+  the letter are under brief, the sender under absender (see README). Numbers and dates are
+  written in English by the filters, because brief.sprache is "en".
+
+  Minimum content of a service charge statement: total costs per cost item, the allocation
+  keys with explanation, the calculation of the share and the deduction of the advance
+  payments. It must reach the tenant no later than twelve months after the end of the
+  accounting period (§ 556 Abs. 3 BGB).
+#>
+\setkomavar{date}{<< brief.datum|datum_lang >>}
+\setkomavar{subject}{Service charge statement << brief.zeitraum.von|datum >> -- << brief.zeitraum.bis|datum >>\\[0.3ex]\mdseries << brief.objekt.anschrift >>, << brief.einheit >>}
+\begin{letter}{<< brief.empfaenger|zeilen >>}
+\opening{<< brief.anrede >>}
+
+please find enclosed your service charge statement for the period from << brief.mietzeit.von|datum >> to << brief.mietzeit.bis|datum >>.
+
+<% if brief.nachzahlung %>
+After calculating all costs and taking your advance payments into account, the accounting period results in an \textbf{additional payment of << brief.betrag|euro >>}.
+<% elif brief.guthaben %>
+After calculating all costs and taking your advance payments into account, the accounting period results in a \textbf{credit of << brief.betrag|euro >>}.
+<% else %>
+Your advance payments cover the costs exactly. There is neither an additional payment nor a credit.
+<% endif %>
+<% if brief.zahlung %>
+
+<< brief.zahlung|absaetze >>
+<% endif %>
+<% if brief.anpassung %>
+
+On the basis of this statement, << "we are adjusting" if absender.mehrere else "I am adjusting" >> your monthly advance payment for service charges under Section~560(4) of the German Civil Code (BGB): from \textbf{<< brief.anpassung.ab|datum >>} it will be \textbf{<< brief.anpassung.neu|euro >>} instead of << brief.anpassung.alt|euro >> previously. Please pay the changed amount from then on.
+<% endif %>
+<% if brief.zusatz %>
+
+<< brief.zusatz|absaetze >>
+<% endif %>
+
+You may inspect the receipts for this statement by arrangement.
+
+\closing{<< brief.gruss >>}
+<% if brief.hinweis %>
+
+<< brief.hinweis|absaetze >>
+<% endif %>
+
+\clearpage
+{\Large\bfseries Service charge statement\par}
+{\large << brief.zeitraum.von|datum >> -- << brief.zeitraum.bis|datum >>\par}
+\bigskip
+\begin{tabular}{@{}ll@{}}
+Property: & << brief.objekt.anschrift >> \\
+Unit: & << brief.einheit >> \\
+Tenant: & << brief.mieter >> \\
+Your period: & << brief.mietzeit.von|datum >> -- << brief.mietzeit.bis|datum >> (<< brief.mietzeit.tage >> of << brief.zeitraum.tage >> days) \\
+\end{tabular}
+<% if brief.mietzeit.anteilig %>
+
+As you only rented the property for part of the accounting period, the costs that do not depend on consumption (marked with *) have been calculated pro rata: << brief.mietzeit.tage >> of << brief.zeitraum.tage >> days.
+<% endif %>
+
+\bigskip
+{\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Allocation} & \multicolumn{2}{c}{Costs} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Cost item & Key & Total & Share of unit & Total & Your share \\
+\midrule
+<% for p in brief.posten %>
+<< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
+<% endfor %>
+\midrule
+\multicolumn{5}{@{}l}{Your share of the service charges} & \textbf{<< brief.kosten|euro >>} \\
+\bottomrule
+\end{tabular}}
+
+\bigskip
+\begin{tabular}{@{}lr@{}}
+Your advance payments<% if brief.vorauszahlungen.aufstellung %> (<< brief.vorauszahlungen.aufstellung >>)<% endif %> & << brief.vorauszahlungen.betrag|euro >> \\
+Your share of the actual service charges & << brief.kosten|euro >> \\
+\midrule
+\textbf{Result: <% if brief.nachzahlung %>additional payment<% elif brief.guthaben %>credit<% else %>balanced<% endif %>} & \textbf{<< brief.betrag|euro >>} \\
+\end{tabular}
+<% if brief.zahlung %>
+
+<< brief.zahlung|absaetze >>
+<% endif %>
+
+\bigskip
+{\footnotesize
+\textbf{Explanation of the allocation keys}\par
+<% if "area" in brief.schluessel_arten %>
+m² living space: costs $\times$ your living space $\div$ living space of all units in the statement<% if brief.mietzeit.anteilig %>, also $\times$ your days $\div$ days of the accounting period<% endif %>.\par
+<% endif %>
+<% if "units" in brief.schluessel_arten %>
+Residential units: costs $\div$ number of units in the statement<% if brief.mietzeit.anteilig %>, also $\times$ your days $\div$ days of the accounting period<% endif %>.\par
+<% endif %>
+<% if "consumption" in brief.schluessel_arten %>
+Consumption: costs $\times$ your consumption $\div$ consumption of all units according to the meter readings. Readings on moving in or out are estimated from the readings before and after.\par
+<% endif %>
+<% if "direct" in brief.schluessel_arten %>
+Per separate statement: your amount according to a separate statement, for example the heating cost statement.\par
+<% endif %>
+Costs with a service period extending beyond the accounting period are included to the day with the part that falls within the accounting period.\par
+}
+<% if brief.einzelbelege %>
+
+\bigskip
+{\footnotesize
+\textbf{Receipts in the accounting period}\par
+\begin{tabularx}{\linewidth}{@{}p{2.8cm}Xlrr@{}}
+\toprule
+Cost item & Receipt & Service period & Amount & In period \\
+\midrule
+<% for p in brief.posten %>
+<% for b in p.belege %>
+<< p.name >> & << b.text >> & << b.von|datum >> -- << b.bis|datum >> & << b.betrag|euro >> & << b.im_zeitraum|euro >> \\
+<% endfor %>
+<% endfor %>
+\bottomrule
+\end{tabularx}}
+<% endif %>
+\end{letter}

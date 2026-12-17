@@ -1,6 +1,7 @@
 <#
   Briefbogen der Betriebskostenabrechnungen. Für jedes Schreiben der Datei wird abrechnung.tex
-  eingefügt; das Gesamt-PDF einer Abrechnung enthält alle Schreiben nacheinander.
+  eingefügt, bei englischen Schreiben (brief.sprache = "en") abrechnung.en.tex; das Gesamt-PDF
+  einer Abrechnung enthält alle Schreiben nacheinander, auch in verschiedenen Sprachen.
 
   Syntax: << wert >> setzt einen Wert ein, <% if … %> … <% endif %> steuert, dies ist ein
   Kommentar. Werte aus den Daten werden für LaTeX maskiert. Filter: euro, betrag, zahl,
@@ -22,7 +23,7 @@
   firstfoot=true,
   pagenumber=botright,
 ]{scrlttr2}
-\usepackage[ngerman]{babel}
+\usepackage[british,ngerman]{babel}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{microtype}
@@ -38,11 +39,12 @@
 \setkomavar{place}{<< absender.ort >>}
 \setkomavar{signature}{<< absender.unterschrift|zeilen >>}
 \renewcommand*{\raggedsignature}{\raggedright}
+\newcommand*{\banklabel}{Bankverbindung}
 \setkomavar{firstfoot}{%
   \parbox[t]{\textwidth}{\footnotesize\centering
     << absender.name >> · << absender.strasse >> · << absender.plz >> << absender.ort >>
 <% if absender.iban %>
-    \\Bankverbindung: IBAN << absender.iban >>
+    \\\banklabel: IBAN << absender.iban >>
 <% if absender.bank %>
     · << absender.bank >>
 <% endif %>
@@ -52,6 +54,12 @@
 
 \begin{document}
 <% for brief in briefe %>
+<% if brief.sprache|default("de") == "en" %>
+\selectlanguage{british}\renewcommand*{\banklabel}{Bank details}
+<% include "abrechnung.en.tex" %>
+<% else %>
+\selectlanguage{ngerman}\renewcommand*{\banklabel}{Bankverbindung}
 <% include "abrechnung.tex" %>
+<% endif %>
 <% endfor %>
 \end{document}

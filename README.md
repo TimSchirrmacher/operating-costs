@@ -7,7 +7,7 @@ Ablauf je Objekt:
 1. **Kostenpositionen** anlegen, je Zeile der Abrechnung eine, mit Umlageschlüssel und Betriebskostenart nach § 2 BetrKV. Am schnellsten aus den Betriebskosten-Kategorien von [category-rules](https://github.com/TimSchirrmacher/category-rules): Wasser und Entwässerung nach Verbrauch, Heizung und Warmwasser als Einzelbetrag, sonst nach Wohnfläche.
 2. **Belege** mit Leistungszeitraum erfassen. Vorgeschlagen werden die Umsätze der Kategorie einer Position, die noch kein Beleg sind; „Übernehmen“ füllt Betrag, Position und den Zeitraum nach dem letzten Beleg vor, „Ignorieren“ blendet einen Umsatz aus. Als Betrag geht auch eine Rechnung wie `(237*2,11+156,6)*1,07`; sie bleibt beim Beleg stehen. Die Übersicht zeigt je Position die Kosten im Zeitraum und ob die Belege ihn lückenlos abdecken.
 3. **Zähler und Ablesungen**, wenn nach Verbrauch verteilt wird. Mehrere Zähler derselben Art in einer Einheit werden addiert (Bad und Waschmaschine), ein Hauptzähler ohne Einheit dient zur Kontrolle. Ein Zählertausch ist ein ausgebauter und ein neuer Zähler. Stände müssen steigen und in die Einbauzeit fallen.
-4. **Abrechnung** für einen Zeitraum von höchstens zwölf Monaten anlegen, die Einheiten wählen. Für jedes Mietverhältnis darin entsteht ein Schreiben; Empfänger und Anrede kommen aus dem letzten Schreiben an diese Mieter (auch aus [rent-letters](https://github.com/TimSchirrmacher/rent-letters)). Einzelbeträge wie Heizkosten laut Heizkostenabrechnung werden in einer Tabelle für alle Mieter eingetragen.
+4. **Abrechnung** für einen Zeitraum von höchstens zwölf Monaten anlegen, die Einheiten wählen. Für jedes Mietverhältnis darin entsteht ein Schreiben; Empfänger und Anrede kommen aus dem letzten Schreiben an diese Mieter (auch aus [rent-letters](https://github.com/TimSchirrmacher/rent-letters)), die Anrede nur bei gleicher Sprache. Die Sprache (Deutsch oder Englisch) kommt aus dem Mietverhältnis in rent-check und lässt sich je Schreiben ändern; englische Schreiben nutzen die englischen Texte der Abrechnung (Zahlungshinweise, Hinweis, Gruß, mit englischen Vorgaben). Einzelbeträge wie Heizkosten laut Heizkostenabrechnung werden in einer Tabelle für alle Mieter eingetragen.
 5. **Schreiben erzeugen**, einzeln oder alle auf einmal, und als ein PDF drucken. Die Seite der Abrechnung zeigt Ergebnis je Mieter, Verteilung je Position, Leerstand, Fehlendes und veraltete Schreiben.
 
 ## Rechnung
@@ -43,9 +43,9 @@ CSV (Excel) oder JSON: Belege (`position;von;bis;betrag;rechnung;notiz;umsatz`, 
 
 ## Vorlagen
 
-Mitgeliefert in [vorlagen/](vorlagen): `rahmen.tex` (Briefbogen, Schleife über alle Schreiben einer Datei) und `abrechnung.tex` (Anschreiben und Abrechnungsseite). Unter „Vorlagen“ herunterladen, ändern und hochladen; vor dem Speichern werden zwei Beispielabrechnungen gebaut (Nachzahlung mit Anpassung, Guthaben mit Teilzeitraum).
+Mitgeliefert in [vorlagen/](vorlagen): `rahmen.tex` (Briefbogen, Schleife über alle Schreiben einer Datei), `abrechnung.tex` (Anschreiben und Abrechnungsseite) und `abrechnung.en.tex` (dasselbe auf Englisch). Der Rahmen schaltet je Schreiben Sprache und Silbentrennung um (`\selectlanguage`) und bindet bei `brief.sprache` = `en` die englische Vorlage ein; so kann ein Gesamt-PDF beide Sprachen enthalten. Unter „Vorlagen“ herunterladen, ändern und hochladen; vor dem Speichern werden zwei Beispielabrechnungen gebaut (Nachzahlung mit Anpassung, Guthaben mit Teilzeitraum).
 
-Syntax wie in rent-letters: `<< wert|filter >>`, `<% if … %>`, `<% for … %>`, `<# Kommentar #>`. Werte aus den Daten werden für LaTeX maskiert. Filter: `euro`, `betrag`, `zahl`, `prozent`, `flaeche`, `datum`, `datum_lang`, `monat`, `zeilen`, `absaetze` (Beschreibung in der README von rent-letters).
+Syntax wie in rent-letters: `<< wert|filter >>`, `<% if … %>`, `<% for … %>`, `<# Kommentar #>`. Werte aus den Daten werden für LaTeX maskiert. Filter: `euro`, `betrag`, `zahl`, `prozent`, `flaeche`, `datum`, `datum_lang`, `monat`, `zeilen`, `absaetze` (Beschreibung in der README von rent-letters). In englischen Schreiben schreiben sie englisch: `\euro{}1,234.56`, `1 March 2027`.
 
 Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
 
@@ -53,6 +53,7 @@ Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
 |---|---|
 | `absender.*` | Absender aus rent-letters: `name`, `strasse`, `plz`, `ort`, `telefon`, `email`, `iban`, `bank`, `unterschrift`, `mehrere` |
 | `briefe` | Liste der Schreiben, in `rahmen.tex` je eines als `brief` |
+| `brief.sprache` | `de` oder `en` |
 | `brief.datum`, `.empfaenger`, `.anrede`, `.gruss`, `.mieter`, `.einheit` | Brief |
 | `brief.objekt.name`, `.anschrift` | Objekt |
 | `brief.zeitraum.von`, `.bis`, `.tage` | Abrechnungszeitraum |

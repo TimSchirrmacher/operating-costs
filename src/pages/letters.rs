@@ -51,6 +51,8 @@ struct Page {
     lines: Vec<LineRow>,
     cost: String,
     input: LetterInput,
+    /// "de" oder "en"
+    language: &'static str,
     direct: Vec<DirectInput>,
     schedule: String,
     suggestion: String,
@@ -210,6 +212,7 @@ fn page_for(
             })
             .collect(),
         input: letter.inputs.clone(),
+        language: view.language(letter),
         schedule,
         suggestion,
         default_month: view
@@ -284,6 +287,11 @@ fn inputs_from(fields: &Fields, view: &View, previous: &LetterInput) -> LetterIn
             String::new()
         },
         zusatz: field(fields, "zusatz").trim().replace("\r\n", "\n"),
+        sprache: match text("sprache").as_str() {
+            "en" => "en".into(),
+            "de" => "de".into(),
+            _ => previous.sprache.clone(),
+        },
     }
 }
 

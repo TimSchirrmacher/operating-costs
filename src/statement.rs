@@ -10,7 +10,7 @@ use tokio_postgres::GenericClient;
 use crate::{
     calc::{self, Key, Outcome},
     date::Date,
-    format::euro,
+    format::{euro, euro_en},
     formula,
     model::{
         self, ContractRow, CostRow, LetterRow, MeterRow, PositionRow, Property, Sender, Statement,
@@ -160,6 +160,18 @@ impl View {
         self.contracts.iter().find(|contract| contract.id() == id)
     }
 
+    /// Sprache eines Schreibens: eingetragen, sonst die des Mietverhältnisses
+    pub fn language(&self, letter: &LetterRow) -> &'static str {
+        let chosen = letter.inputs.sprache.trim();
+        let language = if chosen.is_empty() {
+            self.contract(letter.contract_id)
+                .map_or("de", |contract| contract.language.as_str())
+        } else {
+            chosen
+        };
+        if language == "en" { "en" } else { "de" }
+    }
+
     pub fn letter_for(&self, contract_id: i32) -> Option<&LetterRow> {
         self.letters.iter().find(|l| l.contract_id == contract_id)
     }
@@ -265,6 +277,7 @@ impl View {
         let tenant = self
             .contract(letter.contract_id)
             .map_or(letter.tenant.as_str(), ContractRow::tenant);
+        let language = self.language(letter);
         let mut posten = Vec::new();
         let mut kinds: Vec<&str> = Vec::new();
         for position in &self.positions {
@@ -295,7 +308,7 @@ impl View {
             posten.push(json!({
                 "name": position.name,
                 "art": position.key.code(),
-                "schluessel": position.key_text(),
+                "schluessel": position.key_text_in(language),
                 "zeitanteilig": position.key.by_time() && part.is_partial(self.outcome.days),
                 "menge_gesamt": total.quantity,
                 "menge_anteil": line.quantity,
@@ -312,14 +325,21 @@ impl View {
             prepayments
                 .parts
                 .iter()
-                .map(|(months, amount)| format!("{months} × {}", euro(*amount)))
+                .map(|(months, amount)| {
+                    let amount = if language == "en" {
+                        euro_en(*amount)
+                    } else {
+                        euro(*amount)
+                    };
+                    format!("{months} × {amount}")
+                })
                 .collect::<Vec<_>>()
                 .join(" + ")
         };
-        let settings = &self.statement.settings;
+        let (hinweis, nachzahlung, guthaben, gruss) = self.statement.settings.texts(language);
         let payment = match part.balance {
-            balance if balance < 0 => settings.text_nachzahlung.trim(),
-            balance if balance > 0 => settings.text_guthaben.trim(),
+            balance if balance < 0 => nachzahlung.trim(),
+            balance if balance > 0 => guthaben.trim(),
             _ => "",
         };
         let adjustment = self.adjustment(letter)?.map(|a| {
@@ -338,10 +358,11 @@ impl View {
             }
         });
         Ok(json!({
+            "sprache": language,
             "datum": self.statement.letter_date.iso(),
             "empfaenger": letter.inputs.empfaenger.trim(),
             "anrede": letter.inputs.anrede.trim(),
-            "gruss": settings.gruss.trim(),
+            "gruss": gruss.trim(),
             "mieter": tenant,
             "objekt": {
                 "name": self.property.name,
@@ -373,9 +394,9 @@ impl View {
             "betrag": part.balance.abs(),
             "zahlung": payment,
             "anpassung": adjustment,
-            "hinweis": settings.hinweis.trim(),
+            "hinweis": hinweis.trim(),
             "zusatz": letter.inputs.zusatz.trim(),
-            "einzelbelege": settings.einzelbelege == "ja",
+            "einzelbelege": self.statement.settings.einzelbelege == "ja",
         }))
     }
 }
@@ -619,6 +640,8 @@ pub mod sample {
                         prepayment,
                     }],
                 },
+                // Das zweite Schreiben englisch, damit beide Vorlagen geprüft werden
+                language: if id == 2 { "en" } else { "de" }.into(),
             };
         let unit = |id: i32, name: &str, area: i64| UnitRow {
             id,
@@ -776,6 +799,14 @@ mod tests {
             .unwrap();
         assert!(tex.contains("Betriebskostenabrechnung"));
         assert!(tex.contains("Mieterin 1 \\& Co."), "{tex}");
+        // Das zweite Schreiben ist englisch
+        assert!(
+            tex.contains("Service charge statement 1 June 2025"),
+            "{tex}"
+        );
+        assert!(tex.contains("Kind regards"), "{tex}");
+        assert!(tex.contains("m² living space"), "{tex}");
+        assert!(tex.contains("\\selectlanguage{british}"), "{tex}");
         if let Ok(path) = std::env::var("TEX_OUT") {
             std::fs::write(path, &tex).unwrap();
         }

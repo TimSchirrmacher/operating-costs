@@ -53,6 +53,16 @@
   </fieldset>
 
   <fieldset>
+    <legend>Texte für englische Schreiben<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Für Mietverhältnisse mit Sprache Englisch (in der Eingangskontrolle oder am Schreiben gewählt). Leere Texte zur Zahlung und der Gruß werden beim nächsten Öffnen wieder mit der Vorgabe gefüllt.</span></span></legend>
+    <div class="fields">
+      <label class="wide">Bei Nachzahlung <textarea name="text_nachzahlung_en" rows="2">{{ form.settings.text_nachzahlung_en }}</textarea></label>
+      <label class="wide">Bei Guthaben <textarea name="text_guthaben_en" rows="2">{{ form.settings.text_guthaben_en }}</textarea></label>
+      <label class="wide">Hinweis an alle Mieter (optional) <textarea name="hinweis_en" rows="3" placeholder="e.g. For your information: the property tax has been reassessed from 2025.">{{ form.settings.hinweis_en }}</textarea></label>
+      <label>Gruß <input name="gruss_en" value="{{ form.settings.gruss_en }}" maxlength="100"></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
     <legend>Anpassung der Vorauszahlung (§ 560 Abs. 4 BGB)<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Vorschlag: bisherige Vorauszahlung plus Nachzahlung je Monat der Mietzeit, abgerundet. Beispiel: 454,63 € Nachzahlung über 12 Monate ergibt 35 € mehr im Monat. Je Mieter lässt sich der Betrag ändern oder die Anpassung abwählen.</span></span></legend>
     <div class="fields">
       <label>Vorschlag ab einer Nachzahlung von € <input name="schwelle" value="{{ form.settings.schwelle }}" inputmode="decimal"></label>

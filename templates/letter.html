@@ -64,6 +64,12 @@
     <div class="fields">
       <label class="wide">Empfänger mit Anschrift, eine Zeile je Zeile im Fenster <textarea name="empfaenger" rows="4" required>{{ input.empfaenger }}</textarea></label>
       <label class="wide">Anrede <input name="anrede" value="{{ input.anrede }}" maxlength="200" required></label>
+      <label><span>Sprache<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Vorgeschlagen ist die Sprache des Mietverhältnisses in der Eingangskontrolle. Englische Schreiben nutzen die Vorlage abrechnung.en.tex und die englischen Texte der Abrechnung; die Anrede bitte passend eintragen.</span></span></span>
+        <select name="sprache">
+          <option value="de"{% if language != "en" %} selected{% endif %}>Deutsch</option>
+          <option value="en"{% if language == "en" %} selected{% endif %}>Englisch</option>
+        </select>
+      </label>
       <label class="wide">Zusätzlicher Absatz (optional) <textarea name="zusatz" rows="3">{{ input.zusatz }}</textarea></label>
     </div>
   </fieldset>

@@ -2,6 +2,21 @@
 
 use std::fmt;
 
+const MONTHS_EN: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 const MONTHS: [&str; 12] = [
     "Januar",
     "Februar",
@@ -125,6 +140,21 @@ impl Date {
     /// "März 2027"
     pub fn month_name(self) -> String {
         format!("{} {}", MONTHS[self.month as usize - 1], self.year)
+    }
+
+    /// Englisch: "1 February 2027"
+    pub fn long_en(self) -> String {
+        format!(
+            "{} {} {}",
+            self.day,
+            MONTHS_EN[self.month as usize - 1],
+            self.year
+        )
+    }
+
+    /// Englisch: "February 2027"
+    pub fn month_name_en(self) -> String {
+        format!("{} {}", MONTHS_EN[self.month as usize - 1], self.year)
     }
 
     /// "03/2027"

@@ -74,6 +74,10 @@ impl StatementForm {
                 text_nachzahlung: text("text_nachzahlung"),
                 text_guthaben: text("text_guthaben"),
                 gruss: text("gruss"),
+                hinweis_en: text("hinweis_en"),
+                text_nachzahlung_en: text("text_nachzahlung_en"),
+                text_guthaben_en: text("text_guthaben_en"),
+                gruss_en: text("gruss_en"),
                 schwelle: text("schwelle"),
                 rundung: text("rundung"),
                 einzelbelege: text("einzelbelege"),
@@ -422,18 +426,23 @@ async fn sync_letters(
         if letters.iter().any(|l| l.contract_id == contract.id()) {
             continue;
         }
+        let language = contract.language.as_str();
+        let default_salutation = if language == "en" {
+            "Dear Sir or Madam,"
+        } else {
+            "Sehr geehrte Damen und Herren,"
+        };
         let (empfaenger, anrede) = match model::last_address(db, contract.id()).await? {
-            Some(address) => address,
+            // Die Anrede nur in derselben Sprache übernehmen
+            Some((empfaenger, anrede, last)) if last == language => (empfaenger, anrede),
+            Some((empfaenger, _, _)) => (empfaenger, default_salutation.to_owned()),
             None => {
                 let place = format!("{} {}", property.postal_code, property.city);
                 let lines: Vec<&str> = [contract.tenant(), property.street.trim(), place.trim()]
                     .into_iter()
                     .filter(|line| !line.is_empty())
                     .collect();
-                (
-                    lines.join("\n"),
-                    "Sehr geehrte Damen und Herren,".to_owned(),
-                )
+                (lines.join("\n"), default_salutation.to_owned())
             }
         };
         let inputs = LetterInput {
@@ -441,6 +450,7 @@ async fn sync_letters(
             anrede,
             anpassung: "auto".into(),
             hinterlegen: "ja".into(),
+            sprache: language.to_owned(),
             ..LetterInput::default()
         };
         db.execute(

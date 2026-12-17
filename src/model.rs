@@ -173,6 +173,8 @@ pub async fn units(db: &impl GenericClient, property_id: i32) -> Result<Vec<Unit
 #[derive(Clone, Debug)]
 pub struct ContractRow {
     pub calc: calc::Contract,
+    /// Sprache der Schreiben: "de" oder "en"
+    pub language: String,
 }
 
 impl ContractRow {
@@ -192,9 +194,10 @@ pub async fn contracts(
 ) -> Result<Vec<ContractRow>, AppError> {
     let rows = db
         .query(
+            // language über to_jsonb, solange die Spalte bei einem älteren rent-check fehlt
             "SELECT id, tenant, unit_id, to_char(start_month, 'YYYY-MM-DD'),
-                    to_char(end_month, 'YYYY-MM-DD')
-             FROM rent_check.contracts WHERE unit_id = ANY($1) ORDER BY start_month, id",
+                    to_char(end_month, 'YYYY-MM-DD'), coalesce(to_jsonb(c) ->> 'language', 'de')
+             FROM rent_check.contracts c WHERE unit_id = ANY($1) ORDER BY start_month, id",
             &[&unit_ids],
         )
         .await
@@ -230,6 +233,7 @@ pub async fn contracts(
                 end: date(row, 4).map(Date::last_of_month),
                 amounts: amounts.remove(&id).unwrap_or_default(),
             },
+            language: row.get(5),
         });
     }
     Ok(contracts)
@@ -304,11 +308,21 @@ impl PositionRow {
 
     /// "m² Wohnfläche", "m³ Verbrauch", wie im Schreiben
     pub fn key_text(&self) -> String {
-        match self.key {
-            Key::Area => "m² Wohnfläche".into(),
-            Key::Units => "Wohneinheiten".into(),
-            Key::Consumption => format!("{} Verbrauch", self.meter_unit),
-            Key::Direct => "lt. Abrechnung".into(),
+        self.key_text_in("de")
+    }
+
+    /// Wie `key_text`, englisch "m² living space", "m³ consumption"
+    pub fn key_text_in(&self, language: &str) -> String {
+        let english = language == "en";
+        match (self.key, english) {
+            (Key::Area, false) => "m² Wohnfläche".into(),
+            (Key::Area, true) => "m² living space".into(),
+            (Key::Units, false) => "Wohneinheiten".into(),
+            (Key::Units, true) => "residential units".into(),
+            (Key::Consumption, false) => format!("{} Verbrauch", self.meter_unit),
+            (Key::Consumption, true) => format!("{} consumption", self.meter_unit),
+            (Key::Direct, false) => "lt. Abrechnung".into(),
+            (Key::Direct, true) => "per separate statement".into(),
         }
     }
 
@@ -722,6 +736,11 @@ pub struct Settings {
     pub text_nachzahlung: String,
     pub text_guthaben: String,
     pub gruss: String,
+    /// Dieselben Texte für englische Schreiben
+    pub hinweis_en: String,
+    pub text_nachzahlung_en: String,
+    pub text_guthaben_en: String,
+    pub gruss_en: String,
     /// Nachzahlung, ab der eine höhere Vorauszahlung vorgeschlagen wird
     pub schwelle: String,
     /// Die Erhöhung wird auf ein Vielfaches davon abgerundet
@@ -744,6 +763,46 @@ impl Settings {
             schwelle: "120,00".into(),
             rundung: "5,00".into(),
             einzelbelege: String::new(),
+            ..Self::default()
+        }
+        .with_english_defaults()
+    }
+
+    /// Füllt leere englische Texte, auch bei Abrechnungen von vor den englischen Schreiben
+    pub fn with_english_defaults(mut self) -> Self {
+        let fill = |text: &mut String, default: &str| {
+            if text.trim().is_empty() {
+                *text = default.to_owned();
+            }
+        };
+        fill(
+            &mut self.text_nachzahlung_en,
+            "Please transfer the amount within 14 days to the rent account known to you.",
+        );
+        fill(
+            &mut self.text_guthaben_en,
+            "Please let me know your current account details so that I can arrange the refund.",
+        );
+        fill(&mut self.gruss_en, "Kind regards");
+        self
+    }
+
+    /// Texte in der Sprache des Schreibens: (Hinweis, Nachzahlung, Guthaben, Gruß)
+    pub fn texts(&self, language: &str) -> (&str, &str, &str, &str) {
+        if language == "en" {
+            (
+                &self.hinweis_en,
+                &self.text_nachzahlung_en,
+                &self.text_guthaben_en,
+                &self.gruss_en,
+            )
+        } else {
+            (
+                &self.hinweis,
+                &self.text_nachzahlung,
+                &self.text_guthaben,
+                &self.gruss,
+            )
         }
     }
 
@@ -796,7 +855,9 @@ fn statement_from(row: &Row) -> Result<Statement, AppError> {
         to: required_date(row, 3)?,
         letter_date: required_date(row, 4)?,
         unit_ids: row.get(5),
-        settings: serde_json::from_value(row.get(6)).unwrap_or_default(),
+        settings: serde_json::from_value::<Settings>(row.get(6))
+            .unwrap_or_default()
+            .with_english_defaults(),
     })
 }
 
@@ -848,6 +909,8 @@ pub struct LetterInput {
     /// "ja": neue Vorauszahlung beim Erzeugen in der Eingangskontrolle eintragen
     pub hinterlegen: String,
     pub zusatz: String,
+    /// "de" oder "en", leer = Sprache des Mietverhältnisses
+    pub sprache: String,
 }
 
 #[derive(Clone, Debug)]
@@ -914,41 +977,44 @@ pub async fn letter(db: &impl GenericClient, id: i32) -> Result<LetterRow, AppEr
     Ok(letter_from(&row))
 }
 
-/// Empfänger und Anrede des letzten Schreibens an das Mietverhältnis: zuerst eine frühere
-/// Abrechnung, sonst ein Mietanpassungsschreiben aus rent-letters
+/// Empfänger, Anrede und Sprache des letzten Schreibens an das Mietverhältnis: zuerst eine
+/// frühere Abrechnung, sonst ein Mietanpassungsschreiben aus rent-letters
 pub async fn last_address(
     db: &impl GenericClient,
     contract_id: i32,
-) -> Result<Option<(String, String)>, AppError> {
+) -> Result<Option<(String, String, String)>, AppError> {
+    let row = |row: tokio_postgres::Row| {
+        (
+            row.get(0),
+            row.get::<_, Option<String>>(1).unwrap_or_default(),
+            row.get(2),
+        )
+    };
     let own = db
         .query_opt(
-            "SELECT inputs->>'empfaenger', inputs->>'anrede' FROM operating_costs.letters
+            "SELECT inputs->>'empfaenger', inputs->>'anrede',
+                    coalesce(nullif(inputs->>'sprache', ''), 'de')
+             FROM operating_costs.letters
              WHERE contract_id = $1 AND coalesce(inputs->>'empfaenger', '') <> ''
              ORDER BY id DESC LIMIT 1",
             &[&contract_id],
         )
         .await?;
-    if let Some(row) = own {
-        return Ok(Some((
-            row.get(0),
-            row.get::<_, Option<String>>(1).unwrap_or_default(),
-        )));
+    if let Some(own) = own {
+        return Ok(Some(row(own)));
     }
     match db
         .query_opt(
-            "SELECT inputs->>'empfaenger', inputs->>'anrede' FROM rent_letters.letters
+            "SELECT inputs->>'empfaenger', inputs->>'anrede',
+                    coalesce(nullif(inputs->>'sprache', ''), 'de')
+             FROM rent_letters.letters
              WHERE contract_id = $1 AND coalesce(inputs->>'empfaenger', '') <> ''
              ORDER BY id DESC LIMIT 1",
             &[&contract_id],
         )
         .await
     {
-        Ok(row) => Ok(row.map(|row| {
-            (
-                row.get(0),
-                row.get::<_, Option<String>>(1).unwrap_or_default(),
-            )
-        })),
+        Ok(found) => Ok(found.map(row)),
         Err(error) if is_missing_access(&error) => Ok(None),
         Err(error) => Err(error.into()),
     }

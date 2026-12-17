@@ -6,6 +6,22 @@ pub fn euro(cents: i64) -> String {
     format!("{}\u{a0}€", amount(cents))
 }
 
+/// Englisch: 123456 → "€1,234.56"
+pub fn euro_en(cents: i64) -> String {
+    format!("€{}", english(&amount(cents)))
+}
+
+/// Deutsche Zahl in englischer Schreibweise: "1.234,56" → "1,234.56"
+pub fn english(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '.' => ',',
+            ',' => '.',
+            c => c,
+        })
+        .collect()
+}
+
 /// 123456 → "1.234,56"
 pub fn amount(cents: i64) -> String {
     let sign = if cents < 0 { "-" } else { "" };
@@ -88,6 +104,7 @@ mod tests {
         assert_eq!(amount(0), "0,00");
         assert_eq!(amount(-123456), "-1.234,56");
         assert_eq!(euro(100_000_000), "1.000.000,00\u{a0}€");
+        assert_eq!(euro_en(-123456), "€-1,234.56");
         assert_eq!(decimal(7250), "72,5");
         assert_eq!(decimal(300), "3");
         assert_eq!(decimal(987), "9,87");
