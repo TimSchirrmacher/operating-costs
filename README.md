@@ -91,6 +91,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.1.3 (2026-12-17)
+
+- Navigation: Link zu den Aufgaben
+
 ### 0.1.2 (2026-12-17)
 
 - Haus-Symbol als Favicon im Browser-Tab
