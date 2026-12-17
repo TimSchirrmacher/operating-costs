@@ -2,7 +2,7 @@
 {% block title %}Vorlagen{% endblock %}
 {% block content %}
 <div class="toolbar">
-  <h1>Vorlagen</h1>
+  <h1>Vorlagen<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Die Schreiben entstehen aus LaTeX-Vorlagen. Zum Anpassen die Datei herunterladen, ändern und wieder hochladen. Beim Hochladen werden zwei Beispielabrechnungen (Nachzahlung mit Anpassung, Guthaben mit Teilzeitraum) gebaut; nur wenn das klappt, gilt die neue Fassung. Eigene Vorlagen liegen im Volume unter <code>{{ dir }}</code>.</span><span>Platzhalter: <code>&lt;&lt; brief.betrag|euro &gt;&gt;</code> setzt einen Wert ein, <code>&lt;% if … %&gt; … &lt;% endif %&gt;</code> steuert, <code>&lt;# … #&gt;</code> ist ein Kommentar. Werte aus den Daten werden für LaTeX maskiert. Alle Variablen und Filter stehen in der README von operating-costs.</span></span></span></h1>
   <div class="actions"><a class="button secondary" href="/nebenkosten/">Übersicht</a></div>
 </div>
 {% include "errors.html" %}
@@ -31,16 +31,5 @@
   {% endfor %}
   </tbody>
 </table>
-</div>
-<div class="panel">
-  <p class="hint">
-    Die Schreiben entstehen aus LaTeX-Vorlagen. Zum Anpassen die Datei herunterladen, ändern und wieder hochladen.
-    Beim Hochladen werden zwei Beispielabrechnungen (Nachzahlung mit Anpassung, Guthaben mit Teilzeitraum) gebaut; nur wenn das klappt, gilt die neue Fassung.
-    Eigene Vorlagen liegen im Volume unter <code>{{ dir }}</code>.
-  </p>
-  <p class="hint">
-    Platzhalter: <code>&lt;&lt; brief.betrag|euro &gt;&gt;</code> setzt einen Wert ein, <code>&lt;% if … %&gt; … &lt;% endif %&gt;</code> steuert, <code>&lt;# … #&gt;</code> ist ein Kommentar.
-    Werte aus den Daten werden für LaTeX maskiert. Alle Variablen und Filter stehen in der README von operating-costs.
-  </p>
 </div>
 {% endblock %}

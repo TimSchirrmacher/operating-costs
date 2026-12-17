@@ -13,13 +13,12 @@
 {% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
 
 <div class="panel">
-  <h2>Kostenpositionen</h2>
+  <h2>Kostenpositionen<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Eine Kostenposition ist eine Zeile der Abrechnung, z. B. Grundsteuer nach Wohnfläche. Belege werden ihr zugeordnet.</span></span></h2>
   {% if positions.is_empty() %}
-  <p class="hint">Eine Kostenposition ist eine Zeile der Abrechnung, z. B. Grundsteuer nach Wohnfläche. Belege werden ihr zugeordnet.</p>
   {% if can_suggest %}
   <form method="post" action="/nebenkosten/objekte/{{ property.id }}/positionen/vorschlag">
     <button type="submit">Aus den Betriebskosten-Kategorien anlegen</button>
-    <span class="hint">Je Kategorie eine Position: Wasser und Abwasser nach Verbrauch, Heizung und Warmwasser als Einzelbetrag je Mieter, alles andere nach Wohnfläche.</span>
+    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">Je Kategorie eine Position: Wasser und Abwasser nach Verbrauch, Heizung und Warmwasser als Einzelbetrag je Mieter, alles andere nach Wohnfläche.</span></span>
   </form>
   {% endif %}
   {% else %}
@@ -55,8 +54,7 @@
 
 <div class="split">
 <div class="panel">
-  <h2>Einheiten</h2>
-  <p class="hint">Aus <a href="/objekte/">Objekte</a>. Die Wohnfläche ist der Schlüssel für die Verteilung nach m².</p>
+  <h2>Einheiten<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Aus <a href="/objekte/">Objekte</a>. Die Wohnfläche ist der Schlüssel für die Verteilung nach m².</span></span></h2>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Einheit</th><th>Art</th><th class="num">Wohnfläche</th></tr></thead>
@@ -70,9 +68,9 @@
 </div>
 
 <div class="panel">
-  <h2>Zähler</h2>
+  <h2>Zähler<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Zähler braucht es nur für Positionen nach Verbrauch. Mehrere Zähler derselben Art in einer Einheit werden addiert, z. B. Bad und Waschmaschine. Ein Hauptzähler (ohne Einheit) dient nur zur Kontrolle.</span></span></h2>
   {% if meters.is_empty() %}
-  <p class="hint">Zähler braucht es nur für Positionen nach Verbrauch. Mehrere Zähler derselben Art in einer Einheit werden addiert, z. B. Bad und Waschmaschine. Ein Hauptzähler (ohne Einheit) dient nur zur Kontrolle.</p>
+  <p class="hint">Noch keine Zähler.</p>
   {% else %}
   <div class="table-wrap">
   <table>

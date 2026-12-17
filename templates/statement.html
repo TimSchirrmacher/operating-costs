@@ -34,7 +34,7 @@
 
 <div class="panel">
   <div class="toolbar">
-    <h2>Mieter <small>{{ generated }} von {{ letters }} Schreiben erzeugt, {{ ready }} ohne Fehler</small></h2>
+    <h2>Mieter <small>{{ generated }} von {{ letters }} Schreiben erzeugt, {{ ready }} ohne Fehler</small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">„Veraltet“: Belege, Ablesungen oder Eingaben haben sich seit dem Erzeugen geändert. Einfach neu erzeugen.</span></span></h2>
     <div class="actions">
       <form method="post" action="/nebenkosten/abrechnungen/{{ id }}/erzeugen"><button type="submit"{% if ready == 0 %} disabled{% endif %}>Alle Schreiben erzeugen</button></form>
       {% if generated > 0 %}<a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/pdf" target="_blank" rel="noopener">Alle als ein PDF</a>{% endif %}
@@ -66,13 +66,11 @@
     </tbody>
   </table>
   </div>
-  <p class="hint">„Veraltet“: Belege, Ablesungen oder Eingaben haben sich seit dem Erzeugen geändert. Einfach neu erzeugen.</p>
 </div>
 
 {% if !direct_columns.is_empty() %}
 <form class="panel" method="post" action="/nebenkosten/abrechnungen/{{ id }}/einzelbetraege">
-  <h2>Einzelbeträge je Mieter</h2>
-  <p class="hint">Zum Beispiel die Heizkosten laut Heizkostenabrechnung des Dienstleisters. Rechnungen wie <code>412,10+35,95</code> gehen auch.</p>
+  <h2>Einzelbeträge je Mieter<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Zum Beispiel die Heizkosten laut Heizkostenabrechnung des Dienstleisters. Rechnungen wie <code>412,10+35,95</code> gehen auch.</span></span></h2>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Einheit</th><th>Mieter</th>{% for c in direct_columns %}<th class="num">{{ c.name }}</th>{% endfor %}</tr></thead>

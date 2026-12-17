@@ -89,7 +89,7 @@
   </fieldset>
 
   <fieldset>
-    <legend>Neue Vorauszahlung</legend>
+    <legend>Neue Vorauszahlung<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Ohne Monat gilt die neue Vorauszahlung ab {{ default_month }}, dem Monat nach dem Schreiben.</span><span>Eine Anpassung nach § 560 Abs. 4 BGB ist nur bis zur angemessenen Höhe der zu erwartenden Kosten erlaubt; eine Herabsetzung kann der Mieter verlangen.</span></span></span></legend>
     <label class="check"><input type="radio" name="anpassung" value="auto"{% if input.anpassung != "nein" && input.anpassung != "betrag" %} checked{% endif %}> Vorschlag übernehmen</label>
     <label class="check"><input type="radio" name="anpassung" value="betrag"{% if input.anpassung == "betrag" %} checked{% endif %}> Eigenen Betrag festlegen</label>
     <label class="check"><input type="radio" name="anpassung" value="nein"{% if input.anpassung == "nein" %} checked{% endif %}> Keine Anpassung</label>
@@ -98,7 +98,7 @@
       <label>Ab Monat <input type="month" name="neue_ab" value="{{ input.neue_ab }}" placeholder="{{ default_month }}"></label>
     </div>
     <label class="check"><input type="checkbox" name="hinterlegen" value="ja"{% if input.hinterlegen == "ja" %} checked{% endif %}> Beim Erzeugen als Sollmiete in die Eingangskontrolle eintragen</label>
-    <p class="hint">{{ suggestion }} Ohne Monat gilt die neue Vorauszahlung ab {{ default_month }}, dem Monat nach dem Schreiben. Eine Anpassung nach § 560 Abs. 4 BGB ist nur bis zur angemessenen Höhe der zu erwartenden Kosten erlaubt; eine Herabsetzung kann der Mieter verlangen.</p>
+    <p class="hint">{{ suggestion }}</p>
   </fieldset>
 
   <div class="actions">

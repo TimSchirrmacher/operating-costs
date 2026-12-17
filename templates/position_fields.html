@@ -1,6 +1,6 @@
 <div class="fields">
   <label>Name im Schreiben <input name="name" value="{{ position.name }}" maxlength="200" required></label>
-  <label>Umlageschlüssel
+  <label><span>Umlageschlüssel<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Wohnfläche und Wohneinheiten werden nach Tagen der Mietzeit geteilt, Verbrauch nach den Zählerständen der Einheit. Einzelbeträge (z. B. Heizkosten aus der Abrechnung des Dienstleisters) trägt man je Mieter in der Abrechnung ein. Leerstand trägt der Vermieter.</span></span></span>
     <select name="schluessel">
       {% for k in keys %}<option value="{{ k.value }}"{% if k.value == position.schluessel %} selected{% endif %}>{{ k.label }}</option>{% endfor %}
     </select>
@@ -23,4 +23,3 @@
   <label class="wide">Notiz <input name="notiz" value="{{ position.notiz }}" maxlength="500"></label>
 </div>
 <datalist id="zaehlerarten">{% for k in kinds %}<option value="{{ k }}">{% endfor %}<option value="Wasser"><option value="Warmwasser"><option value="Strom"><option value="Gas"></datalist>
-<p class="hint">Wohnfläche und Wohneinheiten werden nach Tagen der Mietzeit geteilt, Verbrauch nach den Zählerständen der Einheit, Einzelbeträge (z. B. Heizkosten aus der Abrechnung des Dienstleisters) trägt man je Mieter in der Abrechnung ein. Leerstand trägt der Vermieter.</p>

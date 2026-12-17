@@ -357,3 +357,105 @@ h1 small, h2 small { font-weight: 400; font-size: 13px; color: var(--muted); }
 .panel details[open] > summary { margin-bottom: 12px; }
 th small { display: block; font-weight: 400; color: var(--muted); }
 tr.selected td { background: var(--pending); }
+
+/* Hilfe: ein "?" zeigt die Erklärung beim Darüberfahren oder Antippen. Nur CSS, weil die
+   Content-Security-Policy keine Inline-Skripte erlaubt. Nicht in .table-wrap setzen, das
+   schneidet den Text ab. */
+.help {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-left: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--muted);
+    vertical-align: middle;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    cursor: help;
+}
+.help:hover, .help:focus, .help:focus-within { color: var(--accent); outline: none; }
+.help-text {
+    display: none;
+    position: absolute;
+    z-index: 20;
+    top: 100%;
+    left: -10px;
+    width: max-content;
+    max-width: min(440px, 85vw);
+    margin-top: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.45;
+    color: var(--text);
+    text-align: left;
+    white-space: normal;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+    cursor: auto;
+}
+/* Brücke über den Abstand, damit die Maus in den Text wechseln kann, etwa zu einem Link */
+.help-text::before { content: ""; position: absolute; top: -10px; right: 0; left: 0; height: 10px; }
+/* Absätze im Text */
+.help-text > span { display: block; }
+.help-text > span + span { margin-top: 6px; }
+.help:hover .help-text, .help:focus .help-text, .help:focus-within .help-text { display: block; }
+/* Am rechten Rand: Text nach links aufklappen */
+.help.end .help-text { right: -10px; left: auto; }
+
+/* Schalter für An und Aus, ein Link auf die andere Einstellung */
+.switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.switch::before {
+    content: "";
+    flex: none;
+    width: 34px;
+    height: 20px;
+    background: var(--muted);
+    border-radius: 10px;
+    transition: background-color 0.15s;
+}
+.switch::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    margin-top: -7px;
+    background: #fff;
+    border-radius: 50%;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 35%);
+    transition: left 0.15s;
+}
+.switch[aria-checked="true"]::before { background: var(--accent); }
+.switch[aria-checked="true"]::after { left: 17px; }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+/* Zeile unter der Überschrift: Auswahl links, Schalter rechts */
+.subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 20px;
+    margin: -6px 0 14px;
+}
+
+/* Schalter oder Auswahl mit ?: auf einer Linie */
+.option { display: inline-flex; align-items: center; }

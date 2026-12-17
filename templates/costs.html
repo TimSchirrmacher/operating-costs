@@ -27,7 +27,7 @@
 <div class="panel"><p class="hint">Noch keine Kostenpositionen. Bitte zuerst unter <a href="/nebenkosten/objekte/{{ property.id }}">Positionen und Zähler</a> anlegen.</p></div>
 {% else %}
 <div class="panel">
-  <h2>Im Zeitraum <small>{{ days }} Tage, Belege anteilig nach Leistungszeitraum</small></h2>
+  <h2>Im Zeitraum <small>{{ days }} Tage, Belege anteilig nach Leistungszeitraum</small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Einzelbeträge wie Heizkosten laut Abrechnung des Dienstleisters brauchen keinen Beleg; sie werden je Mieter in der Abrechnung eingetragen.</span></span></h2>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Kostenposition</th><th>Schlüssel</th><th class="num">Belege</th><th>Abgedeckt</th><th class="num">Kosten im Zeitraum</th></tr></thead>
@@ -45,7 +45,6 @@
     <tfoot><tr><td colspan="4">Summe</td><td class="num">{{ total }}</td></tr></tfoot>
   </table>
   </div>
-  <p class="hint">Einzelbeträge wie Heizkosten laut Abrechnung des Dienstleisters brauchen keinen Beleg; sie werden je Mieter in der Abrechnung eingetragen.</p>
 </div>
 
 <div class="panel">
@@ -126,8 +125,7 @@
   </div>
   <form class="actions" method="post" action="/nebenkosten/objekte/{{ property.id }}/kosten/import" enctype="multipart/form-data">
     <input type="file" name="datei" accept=".csv,.json,text/csv,application/json" required>
-    <button type="submit" class="secondary">Importieren</button>
+    <button type="submit" class="secondary">Importieren</button><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Spalten: position (Name der Kostenposition), von, bis (Leistungszeitraum), betrag, rechnung (optional, z. B. <code>(237*2,11+156,6)*1,07</code>), notiz, umsatz (ID des Umsatzes, optional). Gleiche Belege werden übersprungen, bei einem Fehler wird nichts gespeichert.</span></span>
   </form>
-  <p class="hint">Spalten: position (Name der Kostenposition), von, bis (Leistungszeitraum), betrag, rechnung (optional, z. B. <code>(237*2,11+156,6)*1,07</code>), notiz, umsatz (ID des Umsatzes, optional). Gleiche Belege werden übersprungen, bei einem Fehler wird nichts gespeichert.</p>
 </div>
 {% endblock %}

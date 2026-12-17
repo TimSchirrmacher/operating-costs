@@ -23,24 +23,22 @@
 
   {% if property.is_some() %}
   <fieldset>
-    <legend>Zeitraum</legend>
+    <legend>Zeitraum<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Höchstens zwölf Monate. Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Zeitraums zugehen (§ 556 Abs. 3 BGB), sonst sind Nachzahlungen ausgeschlossen.</span></span></legend>
     <div class="fields">
       <label>Erster Monat <input type="month" name="von" value="{{ form.from }}" placeholder="JJJJ-MM" required></label>
       <label>Letzter Monat <input type="month" name="bis" value="{{ form.to }}" placeholder="JJJJ-MM" required></label>
       <label>Datum der Schreiben <input type="date" name="datum" value="{{ form.letter_date }}" required></label>
     </div>
-    <p class="hint">Höchstens zwölf Monate. Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Zeitraums zugehen (§ 556 Abs. 3 BGB), sonst sind Nachzahlungen ausgeschlossen.</p>
   </fieldset>
 
   <fieldset>
-    <legend>Einheiten</legend>
+    <legend>Einheiten<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Die gewählten Einheiten teilen sich die Kosten. Für jedes Mietverhältnis darin, das in den Zeitraum fällt, entsteht ein Schreiben; Leerstand trägt der Vermieter.</span></span></legend>
     {% if units.is_empty() %}
     <p class="hint">Das Objekt hat noch keine Einheiten. Sie werden unter <a href="/objekte/">Objekte</a> angelegt.</p>
     {% endif %}
     {% for u in units %}
     <label class="check"><input type="checkbox" name="einheit" value="{{ u.id }}"{% if u.checked %} checked{% endif %}> {{ u.name }} <span class="muted">· {{ u.kind }}{% if !u.area.is_empty() %} · {{ u.area }} m²{% endif %}</span></label>
     {% endfor %}
-    <p class="hint">Die gewählten Einheiten teilen sich die Kosten. Für jedes Mietverhältnis darin, das in den Zeitraum fällt, entsteht ein Schreiben; Leerstand trägt der Vermieter.</p>
   </fieldset>
 
   <fieldset>
@@ -55,24 +53,21 @@
   </fieldset>
 
   <fieldset>
-    <legend>Anpassung der Vorauszahlung (§ 560 Abs. 4 BGB)</legend>
+    <legend>Anpassung der Vorauszahlung (§ 560 Abs. 4 BGB)<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Vorschlag: bisherige Vorauszahlung plus Nachzahlung je Monat der Mietzeit, abgerundet. Beispiel: 454,63 € Nachzahlung über 12 Monate ergibt 35 € mehr im Monat. Je Mieter lässt sich der Betrag ändern oder die Anpassung abwählen.</span></span></legend>
     <div class="fields">
       <label>Vorschlag ab einer Nachzahlung von € <input name="schwelle" value="{{ form.settings.schwelle }}" inputmode="decimal"></label>
       <label>Erhöhung abrunden auf volle € <input name="rundung" value="{{ form.settings.rundung }}" inputmode="decimal"></label>
     </div>
-    <p class="hint">Vorschlag: bisherige Vorauszahlung plus Nachzahlung je Monat der Mietzeit, abgerundet. Beispiel: 454,63 € Nachzahlung über 12 Monate ergibt 35 € mehr im Monat. Je Mieter lässt sich der Betrag ändern oder die Anpassung abwählen.</p>
   </fieldset>
 
-  {% if has_letters %}<p class="hint">Schon erzeugte Schreiben ändern sich erst, wenn sie neu erzeugt werden. Mietverhältnisse, die nicht mehr in den Zeitraum oder die Einheiten fallen, verlieren ihr Schreiben.</p>{% endif %}
-  <div class="actions"><button type="submit">{% if id.is_some() %}Speichern{% else %}Abrechnung anlegen{% endif %}</button></div>
+  <div class="actions"><button type="submit">{% if id.is_some() %}Speichern{% else %}Abrechnung anlegen{% endif %}</button>{% if has_letters %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Schon erzeugte Schreiben ändern sich erst, wenn sie neu erzeugt werden. Mietverhältnisse, die nicht mehr in den Zeitraum oder die Einheiten fallen, verlieren ihr Schreiben.</span></span>{% endif %}</div>
   {% endif %}
 </form>
 {% match id %}
 {% when Some with (statement_id) %}
 <form class="panel stack" method="post" action="/nebenkosten/abrechnungen/{{ statement_id }}/loeschen">
-  <p class="hint">Löscht die Abrechnung mit allen Eingaben und erzeugten Schreiben. Belege, Ablesungen und eingetragene Vorauszahlungen bleiben.</p>
   <label class="check"><input type="checkbox" name="bestaetigt" value="ja"> Mit allen Schreiben löschen</label>
-  <div class="actions"><button type="submit" class="danger">Abrechnung löschen</button></div>
+  <div class="actions"><button type="submit" class="danger">Abrechnung löschen</button><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Löscht die Abrechnung mit allen Eingaben und erzeugten Schreiben. Belege, Ablesungen und eingetragene Vorauszahlungen bleiben.</span></span></div>
 </form>
 {% when None %}
 {% endmatch %}
