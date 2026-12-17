@@ -91,6 +91,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.1.5 (2026-12-17)
+
+- Navigation: Auswertung, Regeln und Kategorien als Untermenü unter Umsätze
+
 ### 0.1.4 (2026-12-17)
 
 - Navigation: Manuelle Buchungen nicht mehr in der Leiste, sondern auf der Umsätze-Seite verlinkt
