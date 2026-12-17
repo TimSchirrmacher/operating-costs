@@ -94,6 +94,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.5.0 (2026-12-17)
+
+- Teile aufgeteilter Umsätze als einzelne Belege; Menü: Zählerablesung und Belege
+
 ### 0.4.2 (2026-12-17)
 
 - Menü: Rauchmelder unter Objekte, Postfach unter Aufgaben
