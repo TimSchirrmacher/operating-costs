@@ -125,6 +125,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.8.0 (2026-12-18)
+
+- Belege aus Umsätzen: Leistungszeitraum nach Buchungsdatum, „Alle übernehmen“, Belege-Seite bleibt im angezeigten Zeitraum
+
 ### 0.7.0 (2026-12-18)
 
 - Kategorien zuordnen: Umsatz-Kategorien mit mehreren Kostenpositionen verknüpfen und umgekehrt; Belegvorschläge aus allen zugeordneten Kategorien
