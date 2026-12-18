@@ -1,0 +1,15 @@
+<div class="table-wrap">
+<table class="mapping">
+  <thead><tr><th>Kategorie</th><th>Kostenpositionen</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr{% if r.linked == 0 %} class="unlinked"{% endif %}>
+      <td><div>{{ r.name }}</div>{% if !r.detail.is_empty() %}<div class="small muted">{{ r.detail }}</div>{% endif %}</td>
+      <td><div class="toggles">
+        {% for t in r.toggles %}<label class="toggle-chip"><input type="checkbox" name="k{{ r.id }}" value="{{ t.position_id }}"{% if t.checked %} checked{% endif %}> {{ t.name }}</label>{% endfor %}
+      </div></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>

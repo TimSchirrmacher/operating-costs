@@ -632,7 +632,7 @@ pub mod sample {
             },
             meter_unit: "m³".into(),
             cost_type: Some(cost_type),
-            category_id: None,
+            category_ids: Vec::new(),
             sort: id,
             note: String::new(),
         }

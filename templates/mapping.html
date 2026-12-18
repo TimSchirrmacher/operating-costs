@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ property.name }}: Kategorien zuordnen{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>Kategorien zuordnen <small>{{ property.name }}</small></h1>
+  <div class="actions">
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten">Belege</a>
+    <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}">Positionen und Zähler</a>
+  </div>
+</div>
+{% include "errors.html" %}
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
+
+{% if !readable %}
+<div class="notice">Die Kategorien aus den Regeln sind nicht lesbar (Rolle rules_reader fehlt). Die Zuordnung lässt sich erst danach bearbeiten.</div>
+{% else if !has_positions %}
+<div class="notice">Noch keine Kostenpositionen. Zuerst unter <a href="/nebenkosten/objekte/{{ property.id }}">Positionen und Zähler</a> anlegen.</div>
+{% else %}
+<form method="post" action="/nebenkosten/objekte/{{ property.id }}/kategorien">
+<div class="panel">
+  <h2>Betriebskosten-Kategorien<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Die Umsätze einer Kategorie werden unter Belege den angekreuzten Kostenpositionen vorgeschlagen. Eine Kategorie kann zu mehreren Positionen gehören (z. B. Grundbesitzabgaben zu Grundsteuer und Straßenreinigung), eine Position mehrere Kategorien haben (z. B. zwei Versicherer).</span><span>Kategorien und ihre Regeln pflegt man unter <a href="/regeln/kategorien">Umsätze → Kategorien</a>. Hier stehen die mit Zweck Betriebskosten für dieses Objekt oder ohne Objekt.</span></span></span></h2>
+  {% if main.is_empty() %}
+  <p class="muted">Keine Betriebskosten-Kategorien für dieses Objekt.</p>
+  {% else %}
+  {% let rows = main %}
+  {% include "mapping_rows.html" %}
+  {% endif %}
+</div>
+
+{% if !other.is_empty() %}
+<details class="panel"{% if other_linked > 0 %} open{% endif %}>
+  <summary>Weitere Kategorien{% if other_linked > 0 %} <span class="chip">{{ other_linked }} verknüpft</span>{% endif %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Kategorien mit anderem Zweck (Erhaltungsaufwand, Finanzierung, Sonstiges) und Betriebskosten anderer Objekte, etwa wenn ein Umsatz mehrere Objekte betrifft. Mieteingänge fehlen hier.</span></span></summary>
+  {% let rows = other %}
+  {% include "mapping_rows.html" %}
+</details>
+{% endif %}
+
+<div class="panel sticky-actions">
+  <div class="actions"><button type="submit">Zuordnung speichern</button></div>
+</div>
+</form>
+{% endif %}
+{% endblock %}

@@ -18,7 +18,7 @@ use crate::{
     exchange::{Cell, FormatQuery, Outcome, Table, counts},
     format::{amount_input, euro},
     formula,
-    model::{self, CostRow, PositionRow, Property, Transaction},
+    model::{self, Category, CostRow, PositionRow, Property, Transaction},
     web::{AppError, PageResult, Shared, render},
 };
 
@@ -183,11 +183,13 @@ pub async fn page(
 
     // Vorschläge aus den Umsätzen der Kategorien, die einer Position zugeordnet sind
     let show_ignored = query.ignoriert == "ja";
-    let categories = model::categories(&**db, &property.name).await?;
-    let mapped: BTreeMap<i32, &PositionRow> = positions
-        .iter()
-        .filter_map(|p| Some((p.category_id?, p)))
-        .collect();
+    let categories = model::all_categories(&**db).await?;
+    let mut mapped: BTreeMap<i32, Vec<&PositionRow>> = BTreeMap::new();
+    for position in &positions {
+        for category_id in &position.category_ids {
+            mapped.entry(*category_id).or_default().push(position);
+        }
+    }
     let category_ids: Vec<i32> = mapped.keys().copied().collect();
     let (suggestions, suggestion_hint) = if categories.is_none() {
         (
@@ -197,7 +199,7 @@ pub async fn page(
     } else if category_ids.is_empty() {
         (
             None,
-            "Keine Kostenposition hat eine Kategorie. Mit Kategorie werden deren Umsätze hier als Belege vorgeschlagen."
+            "Keine Kostenposition hat eine Kategorie. Unter „Kategorien zuordnen“ verknüpfen, dann werden deren Umsätze hier als Belege vorgeschlagen."
                 .to_owned(),
         )
     } else {
@@ -213,7 +215,7 @@ pub async fn page(
             categories
                 .as_ref()
                 .and_then(|list| list.iter().find(|c| c.id == id))
-                .map_or_else(String::new, |c| c.name.clone())
+                .map_or_else(String::new, Category::label)
         };
         match transactions {
             None => (None, "Die Umsätze sind nicht lesbar.".to_owned()),
@@ -228,9 +230,12 @@ pub async fn page(
                             counterparty: t.counterparty.clone(),
                             description: t.description.clone(),
                             category: category_name(t.category_id),
-                            position: mapped
-                                .get(&t.category_id)
-                                .map_or_else(String::new, |p| p.name.clone()),
+                            position: mapped.get(&t.category_id).map_or_else(String::new, |list| {
+                                list.iter()
+                                    .map(|p| p.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" / ")
+                            }),
                         })
                         .collect(),
                 ),
@@ -493,7 +498,7 @@ pub async fn new_form(
         if form.position.is_empty()
             && let Some(position) = positions
                 .iter()
-                .find(|p| p.category_id == Some(t.category_id))
+                .find(|p| p.category_ids.contains(&t.category_id))
         {
             form.position = position.id.to_string();
         }

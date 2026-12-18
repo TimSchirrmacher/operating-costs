@@ -26,7 +26,6 @@ pub struct PositionForm {
     pub zaehlerart: String,
     pub mengeneinheit: String,
     pub kostenart: String,
-    pub kategorie: String,
     pub reihenfolge: String,
     pub notiz: String,
 }
@@ -37,7 +36,6 @@ struct ValidPosition {
     meter_kind: String,
     meter_unit: String,
     cost_type: Option<i16>,
-    category_id: Option<i32>,
     sort: i32,
     note: String,
 }
@@ -52,10 +50,6 @@ impl PositionForm {
             kostenart: position
                 .cost_type
                 .map(|t| t.to_string())
-                .unwrap_or_default(),
-            kategorie: position
-                .category_id
-                .map(|c| c.to_string())
                 .unwrap_or_default(),
             reihenfolge: position.sort.to_string(),
             notiz: position.note.clone(),
@@ -95,7 +89,6 @@ impl PositionForm {
                 }
             },
         };
-        let category_id = self.kategorie.trim().parse().ok();
         let sort = match self.reihenfolge.trim() {
             "" => 100,
             text => text.parse().unwrap_or_else(|_| {
@@ -120,7 +113,6 @@ impl PositionForm {
             },
             meter_unit,
             cost_type,
-            category_id,
             sort,
             note: self.notiz.trim().to_owned(),
         })
@@ -216,7 +208,7 @@ pub struct PositionView {
     pub name: String,
     pub key: String,
     pub cost_type: String,
-    pub category: String,
+    pub categories: Vec<String>,
     pub sort: i32,
     pub note: String,
     pub costs: i64,
@@ -265,13 +257,15 @@ fn cost_type_choices() -> Vec<Choice> {
         .collect()
 }
 
-fn category_choices(categories: Option<&[Category]>) -> Vec<Choice> {
-    categories
-        .unwrap_or_default()
-        .iter()
-        .map(|c| Choice {
-            value: c.id.to_string(),
-            label: c.label(),
+/// Namen der verknüpften Kategorien, auch nicht (mehr) lesbarer
+pub fn category_labels(categories: Option<&[Category]>, ids: &[i32]) -> Vec<String> {
+    ids.iter()
+        .map(|id| {
+            categories
+                .unwrap_or_default()
+                .iter()
+                .find(|c| c.id == *id)
+                .map_or_else(|| format!("Kategorie {id}"), Category::label)
         })
         .collect()
 }
@@ -288,7 +282,6 @@ struct PropertyPage {
     meters: Vec<MeterView>,
     keys: Vec<Choice>,
     cost_types: Vec<Choice>,
-    categories: Vec<Choice>,
     no_categories: bool,
     can_suggest: bool,
     kinds: Vec<String>,
@@ -314,7 +307,7 @@ async fn property_page(
         readings,
         external,
     } = model::meter_source(db, property_id).await?;
-    let categories = model::categories(db, &property.name).await?;
+    let categories = model::all_categories(db).await?;
     let cost_counts: std::collections::HashMap<i32, i64> = db
         .query(
             "SELECT c.position_id, count(*) FROM operating_costs.costs c
@@ -326,11 +319,6 @@ async fn property_page(
         .iter()
         .map(|row| (row.get(0), row.get(1)))
         .collect();
-    let category_label = |id: Option<i32>| {
-        id.and_then(|id| categories.as_ref()?.iter().find(|c| c.id == id))
-            .map(Category::label)
-            .unwrap_or_default()
-    };
     let mut kinds: Vec<String> = meters.iter().map(|m| m.kind.clone()).collect();
     kinds.extend(positions.iter().map(|p| p.meter_kind.clone()));
     kinds.retain(|kind| !kind.is_empty());
@@ -364,7 +352,7 @@ async fn property_page(
                     key => key.label().into(),
                 },
                 cost_type: p.cost_type_label(),
-                category: category_label(p.category_id),
+                categories: category_labels(categories.as_deref(), &p.category_ids),
                 sort: p.sort,
                 note: p.note.clone(),
                 costs: cost_counts.get(&p.id).copied().unwrap_or(0),
@@ -400,9 +388,11 @@ async fn property_page(
             .collect(),
         keys: key_choices(),
         cost_types: cost_type_choices(),
-        categories: category_choices(categories.as_deref()),
         no_categories: categories.is_none(),
-        can_suggest: positions.is_empty() && categories.as_ref().is_some_and(|c| !c.is_empty()),
+        can_suggest: positions.is_empty()
+            && categories
+                .as_ref()
+                .is_some_and(|c| c.iter().any(|c| c.belongs_to(&property.name))),
         kinds,
         position,
         meter,
@@ -456,8 +446,8 @@ pub async fn create_position(
     let result = db
         .execute(
             "INSERT INTO operating_costs.positions
-                 (property_id, name, key, meter_kind, meter_unit, cost_type, category_id, sort, note)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             &[
                 &property_id,
                 &valid.name,
@@ -465,7 +455,6 @@ pub async fn create_position(
                 &valid.meter_kind,
                 &valid.meter_unit,
                 &valid.cost_type,
-                &valid.category_id,
                 &valid.sort,
                 &valid.note,
             ],
@@ -497,11 +486,12 @@ pub async fn suggest_positions(
     State(state): State<Shared>,
     Path(property_id): Path<i32>,
 ) -> PageResult {
-    let db = state.db().await?;
+    let mut db = state.db().await?;
     let property = model::property(&**db, property_id).await?;
     let categories = model::categories(&**db, &property.name)
         .await?
         .unwrap_or_default();
+    let tx = db.transaction().await?;
     let mut created = 0;
     for category in &categories {
         let (key, kind) = match category.cost_type {
@@ -510,24 +500,35 @@ pub async fn suggest_positions(
             _ => (Key::Area, ""),
         };
         let sort = category.cost_type.map_or(100, |t| i32::from(t) * 10);
-        created += db
-            .execute(
+        let row = tx
+            .query_opt(
                 "INSERT INTO operating_costs.positions
-                     (property_id, name, key, meter_kind, cost_type, category_id, sort)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)
-                 ON CONFLICT (property_id, name) DO NOTHING",
+                     (property_id, name, key, meter_kind, cost_type, sort)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 ON CONFLICT (property_id, name) DO NOTHING
+                 RETURNING id",
                 &[
                     &property_id,
                     &category.name,
                     &key.code(),
                     &kind,
                     &category.cost_type,
-                    &category.id,
                     &sort,
                 ],
             )
             .await?;
+        if let Some(row) = row {
+            let position_id: i32 = row.get(0);
+            tx.execute(
+                "INSERT INTO operating_costs.position_categories (position_id, category_id)
+                 VALUES ($1, $2)",
+                &[&position_id, &category.id],
+            )
+            .await?;
+            created += 1;
+        }
     }
+    tx.commit().await?;
     Ok(redirect_with(
         &format!("{BASE}/objekte/{property_id}"),
         &format!(
@@ -547,7 +548,8 @@ struct PositionPage {
     position: PositionForm,
     keys: Vec<Choice>,
     cost_types: Vec<Choice>,
-    categories: Vec<Choice>,
+    /// Verknüpfte Kategorien, zugeordnet unter „Kategorien zuordnen“
+    categories: Vec<String>,
     kinds: Vec<String>,
 }
 
@@ -559,7 +561,7 @@ async fn position_view(
 ) -> PageResult {
     let (property_id, position) = model::position(db, id).await?;
     let property = model::property(db, property_id).await?;
-    let categories = model::categories(db, &property.name).await?;
+    let categories = model::all_categories(db).await?;
     let costs: i64 = db
         .query_one(
             "SELECT count(*) FROM operating_costs.costs WHERE position_id = $1",
@@ -583,7 +585,7 @@ async fn position_view(
         position: form.unwrap_or_else(|| PositionForm::from_row(&position)),
         keys: key_choices(),
         cost_types: cost_type_choices(),
-        categories: category_choices(categories.as_deref()),
+        categories: category_labels(categories.as_deref(), &position.category_ids),
         kinds,
         property,
     })
@@ -608,7 +610,7 @@ pub async fn save_position(
     let result = db
         .execute(
             "UPDATE operating_costs.positions SET name = $2, key = $3, meter_kind = $4,
-                 meter_unit = $5, cost_type = $6, category_id = $7, sort = $8, note = $9
+                 meter_unit = $5, cost_type = $6, sort = $7, note = $8
              WHERE id = $1",
             &[
                 &id,
@@ -617,7 +619,6 @@ pub async fn save_position(
                 &valid.meter_kind,
                 &valid.meter_unit,
                 &valid.cost_type,
-                &valid.category_id,
                 &valid.sort,
                 &valid.note,
             ],

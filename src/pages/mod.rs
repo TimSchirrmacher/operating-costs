@@ -4,6 +4,7 @@
 mod bundle;
 mod costs;
 mod letters;
+mod mapping;
 mod overview;
 mod readings;
 mod setup;
@@ -45,6 +46,10 @@ pub fn router() -> Router<Shared> {
         .route(
             "/nebenkosten/objekte/{id}/positionen/vorschlag",
             post(setup::suggest_positions),
+        )
+        .route(
+            "/nebenkosten/objekte/{id}/kategorien",
+            get(mapping::page).post(mapping::save),
         )
         .route(
             "/nebenkosten/positionen/{id}",

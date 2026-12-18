@@ -13,12 +13,6 @@
       {% for t in cost_types %}<option value="{{ t.value }}"{% if t.value == position.kostenart %} selected{% endif %}>{{ t.label }}</option>{% endfor %}
     </select>
   </label>
-  <label>Kategorie für Belegvorschläge
-    <select name="kategorie">
-      <option value="">–</option>
-      {% for c in categories %}<option value="{{ c.value }}"{% if c.value == position.kategorie %} selected{% endif %}>{{ c.label }}</option>{% endfor %}
-    </select>
-  </label>
   <label>Reihenfolge im Schreiben <input name="reihenfolge" value="{{ position.reihenfolge }}" inputmode="numeric" maxlength="6"></label>
   <label class="wide">Notiz <input name="notiz" value="{{ position.notiz }}" maxlength="500"></label>
 </div>

@@ -76,6 +76,7 @@
   <div class="toolbar">
     <h2>{% if show_ignored %}Ignorierte Umsätze{% else %}Vorschläge aus den Umsätzen{% endif %}</h2>
     <div class="actions">
+      <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kategorien">Kategorien zuordnen</a>
       {% if show_ignored %}
       <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten?von={{ from }}&amp;bis={{ to }}">Offene zeigen</a>
       {% else %}

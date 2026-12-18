@@ -438,7 +438,8 @@ pub struct PositionRow {
     pub meter_kind: String,
     pub meter_unit: String,
     pub cost_type: Option<i16>,
-    pub category_id: Option<i32>,
+    /// Kategorien aus category-rules, deren Umsätze als Belege vorgeschlagen werden
+    pub category_ids: Vec<i32>,
     pub sort: i32,
     pub note: String,
 }
@@ -494,8 +495,12 @@ pub async fn positions(
 ) -> Result<Vec<PositionRow>, AppError> {
     let rows = db
         .query(
-            "SELECT id, name, key, meter_kind, meter_unit, cost_type, category_id, sort, note
-             FROM operating_costs.positions WHERE property_id = $1 ORDER BY sort, name",
+            "SELECT p.id, p.name, p.key, p.meter_kind, p.meter_unit, p.cost_type,
+                    coalesce((SELECT array_agg(pc.category_id ORDER BY pc.category_id)
+                              FROM operating_costs.position_categories pc
+                              WHERE pc.position_id = p.id), '{}'),
+                    p.sort, p.note
+             FROM operating_costs.positions p WHERE p.property_id = $1 ORDER BY p.sort, p.name",
             &[&property_id],
         )
         .await?;
@@ -508,7 +513,7 @@ pub async fn positions(
             meter_kind: row.get(3),
             meter_unit: row.get(4),
             cost_type: row.get(5),
-            category_id: row.get(6),
+            category_ids: row.get(6),
             sort: row.get(7),
             note: row.get(8),
         })
@@ -773,9 +778,27 @@ pub struct Category {
     pub name: String,
     pub property: String,
     pub cost_type: Option<i16>,
+    /// Zweck in category-rules: operating_cost, maintenance, financing, other
+    pub purpose: String,
 }
 
 impl Category {
+    /// Betriebskosten-Kategorie dieses Objekts oder ohne Objekt
+    pub fn belongs_to(&self, property: &str) -> bool {
+        self.purpose == "operating_cost"
+            && (self.property.is_empty() || self.property.to_lowercase() == property.to_lowercase())
+    }
+
+    pub fn purpose_label(&self) -> &'static str {
+        match self.purpose.as_str() {
+            "operating_cost" => "Betriebskosten",
+            "maintenance" => "Erhaltungsaufwand",
+            "financing" => "Finanzierung und Umbuchungen",
+            "rent" => "Mieteingang",
+            _ => "Sonstiges",
+        }
+    }
+
     pub fn label(&self) -> String {
         if self.property.is_empty() {
             self.name.clone()
@@ -792,7 +815,7 @@ pub async fn categories(
 ) -> Result<Option<Vec<Category>>, AppError> {
     let rows = match db
         .query(
-            "SELECT id, name, coalesce(property, ''), cost_type FROM rules.categories
+            "SELECT id, name, coalesce(property, ''), cost_type, purpose FROM rules.categories
              WHERE purpose = 'operating_cost'
                AND (coalesce(property, '') = '' OR lower(property) = lower($1))
              ORDER BY property NULLS FIRST, cost_type NULLS LAST, name",
@@ -811,6 +834,37 @@ pub async fn categories(
                 name: row.get(1),
                 property: row.get(2),
                 cost_type: row.get(3),
+                purpose: row.get(4),
+            })
+            .collect(),
+    ))
+}
+
+/// Alle Kategorien außer Mieteingängen, für die Zuordnung zu Kostenpositionen: zuerst die
+/// Betriebskosten, dann nach Zweck und Name. `None` ohne Leserecht.
+pub async fn all_categories(db: &impl GenericClient) -> Result<Option<Vec<Category>>, AppError> {
+    let rows = match db
+        .query(
+            "SELECT id, name, coalesce(property, ''), cost_type, purpose FROM rules.categories
+             WHERE purpose <> 'rent'
+             ORDER BY purpose <> 'operating_cost', purpose, cost_type NULLS LAST, name,
+                      property NULLS FIRST",
+            &[],
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if is_missing_access(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Some(
+        rows.iter()
+            .map(|row| Category {
+                id: row.get(0),
+                name: row.get(1),
+                property: row.get(2),
+                cost_type: row.get(3),
+                purpose: row.get(4),
             })
             .collect(),
     ))

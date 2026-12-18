@@ -531,7 +531,7 @@ async fn import_positions(
             meter_kind: kind.to_owned(),
             meter_unit: unit.to_owned(),
             cost_type,
-            category_id: None,
+            category_ids: Vec::new(),
             sort,
             note: position.notiz.trim().to_owned(),
         });

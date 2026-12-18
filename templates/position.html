@@ -11,6 +11,12 @@
 {% include "errors.html" %}
 <form class="panel stack" method="post" action="/nebenkosten/positionen/{{ id }}">
   {% include "position_fields.html" %}
+  <div class="linked">
+    <span class="small muted">Kategorien für Belegvorschläge</span>
+    {% for c in categories %}<span class="chip">{{ c }}</span> {% endfor %}
+    {% if categories.is_empty() %}<span class="chip none">keine</span>{% endif %}
+    <a class="small" href="/nebenkosten/objekte/{{ property.id }}/kategorien">Kategorien zuordnen</a>
+  </div>
   <div class="actions"><button type="submit">Speichern</button></div>
 </form>
 <form class="panel stack" method="post" action="/nebenkosten/positionen/{{ id }}/loeschen">
