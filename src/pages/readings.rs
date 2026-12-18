@@ -440,6 +440,7 @@ pub async fn import(
                     installed: None,
                     removed: None,
                     note: String::new(),
+                    derived: false,
                 });
                 created += 1;
                 id

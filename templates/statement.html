@@ -48,7 +48,7 @@
       <tr{% if p.letter_id.is_none() %} class="future"{% endif %}>
         <td>{{ p.unit }}</td>
         <td>{% match p.letter_id %}{% when Some with (letter) %}<a href="/nebenkosten/schreiben/{{ letter }}">{{ p.tenant }}</a>{% when None %}{{ p.tenant }}{% endmatch %}</td>
-        <td class="nowrap">{{ p.period }}{% if p.partial %} <span class="chip">anteilig</span>{% endif %}</td>
+        <td class="nowrap">{{ p.period }}{% if p.partial %} <span class="chip">anteilig</span>{% endif %}{% if !p.origin.is_empty() %} <span class="chip">{{ p.origin }}</span>{% endif %}</td>
         <td class="num">{{ p.cost }}</td>
         <td class="num">{{ p.prepayments }}</td>
         <td class="num nowrap">{% if p.kind == "nach" %}<b>{{ p.balance }}</b>{% else %}{{ p.balance }}{% endif %}</td>
@@ -70,7 +70,7 @@
 
 {% if !direct_columns.is_empty() %}
 <form class="panel" method="post" action="/nebenkosten/abrechnungen/{{ id }}/einzelbetraege">
-  <h2>Einzelbeträge je Mieter<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Zum Beispiel die Heizkosten laut Heizkostenabrechnung des Dienstleisters. Rechnungen wie <code>412,10+35,95</code> gehen auch.</span></span></h2>
+  <h2>Einzelbeträge je Mieter<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Zum Beispiel die Heizkosten laut Heizkostenabrechnung des Dienstleisters. Rechnungen wie <code>412,10+35,95</code> gehen auch. Beim Leerstand trägt der Vermieter den Betrag; er zählt zu den Gesamtkosten der Position.</span></span></h2>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Einheit</th><th>Mieter</th>{% for c in direct_columns %}<th class="num">{{ c.name }}</th>{% endfor %}</tr></thead>
@@ -79,7 +79,7 @@
       <tr>
         <td>{{ r.unit }}</td>
         <td>{{ r.tenant }}</td>
-        {% for (position_id, value) in r.values %}<td class="num"><input class="amount" name="d{{ r.letter_id }}_{{ position_id }}" value="{{ value }}" inputmode="decimal"></td>{% endfor %}
+        {% for (position_id, value) in r.values %}<td class="num"><input class="amount" name="{{ r.field }}_{{ position_id }}" value="{{ value }}" inputmode="decimal"></td>{% endfor %}
       </tr>
     {% endfor %}
     </tbody>
@@ -92,6 +92,50 @@
   <div class="actions"><button type="submit">Einzelbeträge speichern</button></div>
 </form>
 {% endif %}
+
+<details class="panel"{% if !tenancies.is_empty() %} open{% endif %}>
+  <summary>Mietzeiten in dieser Abrechnung{% if !tenancies.is_empty() %} <small>{{ tenancies.len() }} abweichend von der Eingangskontrolle</small>{% endif %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Die Eingangskontrolle kennt Mietzeiten nur monatsweise und erst ab Beginn der Kontrolle. Hier lässt sich für diese Abrechnung ein Ein- oder Auszug auf den Tag festlegen, oder ein Mietverhältnis anlegen, das es dort nicht gibt, etwa eines, das vor dem Kauf endete.</span></span></summary>
+  {% if !tenancies.is_empty() %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Einheit</th><th>Mieter</th><th>Mietzeit hier</th><th>Herkunft</th><th></th></tr></thead>
+    <tbody>
+    {% for t in tenancies %}
+      <tr>
+        <td>{{ t.unit }}</td>
+        <td>{{ t.tenant }}</td>
+        <td class="nowrap">{{ t.period }}</td>
+        <td class="small">{{ t.origin }}</td>
+        <td><form method="post" action="/nebenkosten/mietzeiten/{{ t.id }}/loeschen"><button class="secondary" type="submit">Entfernen</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <form class="stack" method="post" action="/nebenkosten/abrechnungen/{{ id }}/mietzeiten">
+    <div class="fields">
+      <label>Mietverhältnis
+        <select name="vertrag">
+          <option value="">– nur in dieser Abrechnung –</option>
+          {% for c in contract_choices %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Einheit <small>(nur für neue)</small>
+        <select name="einheit">{% for u in unit_choices %}<option value="{{ u.value }}">{{ u.label }}</option>{% endfor %}</select>
+      </label>
+      <label>Mieter <small>(nur für neue)</small><input name="mieter"></label>
+    </div>
+    <div class="fields">
+      <label>Von<input type="date" name="von" required></label>
+      <label>Bis<input type="date" name="bis"></label>
+      <label>Sprache <small>(nur für neue)</small>
+        <select name="sprache"><option value="de">Deutsch</option><option value="en">Englisch</option></select>
+      </label>
+    </div>
+    <div class="actions"><button type="submit">Mietzeit speichern</button></div>
+  </form>
+</details>
 
 <div class="panel">
   <h2>Kostenpositionen</h2>
@@ -135,6 +179,7 @@
     <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/export">Ergebnis als CSV</a>
     <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/export?art=details">Alle Anteile als CSV</a>
     <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/export?format=json">Ergebnis als JSON</a>
+    <a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/datei">Abrechnung als Datei (zum Import)</a>
   </div>
 </div>
 {% endblock %}

@@ -204,6 +204,7 @@ impl MeterForm {
             installed,
             removed,
             note: self.notiz.trim().to_owned(),
+            derived: false,
         })
     }
 }

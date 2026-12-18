@@ -57,12 +57,16 @@ impl Ratio {
         )
     }
 
+    /// In Euro × `scale`, kaufmännisch gerundet
+    fn scaled(self, scale: i128) -> Result<i128, String> {
+        let scaled = checked(self.numerator.checked_mul(scale))?;
+        let magnitude = (2 * scaled.abs() + self.denominator) / (2 * self.denominator);
+        Ok(if scaled < 0 { -magnitude } else { magnitude })
+    }
+
     /// Auf Cent gerundet
     fn cents(self) -> Result<i64, String> {
-        let scaled = checked(self.numerator.checked_mul(100))?;
-        let magnitude = (2 * scaled.abs() + self.denominator) / (2 * self.denominator);
-        let value = if scaled < 0 { -magnitude } else { magnitude };
-        i64::try_from(value).map_err(|_| "Der Betrag ist zu groß".into())
+        i64::try_from(self.scaled(100)?).map_err(|_| "Der Betrag ist zu groß".into())
     }
 }
 
@@ -96,13 +100,29 @@ pub fn evaluate(input: &str) -> Result<Option<i64>, String> {
         return parse_amount(text.trim_start_matches('='), true);
     }
     let error = |message: String| format!("„{text}“: {message}");
+    ratio(text)?.cents().map(Some).map_err(error)
+}
+
+/// Wie `evaluate`, aber in Millionstel Cent: eine Rechnung wie `1699,13 * 85 / 365` geht so
+/// genau wie in einer Tabelle in die Abrechnung ein, nicht erst auf Cent gerundet.
+pub fn evaluate_micro(input: &str) -> Result<Option<i128>, String> {
+    let text = input.trim();
+    if !is_formula(text) {
+        return Ok(evaluate(text)?.map(|cents| i128::from(cents) * 1_000_000));
+    }
+    let error = |message: String| format!("„{text}“: {message}");
+    ratio(text)?.scaled(100_000_000).map(Some).map_err(error)
+}
+
+fn ratio(text: &str) -> Result<Ratio, String> {
+    let error = |message: String| format!("„{text}“: {message}");
     let tokens = tokenize(text.trim_start_matches('=')).map_err(error)?;
     let mut parser = Parser { tokens, index: 0 };
     let value = parser.sum().map_err(error)?;
     if parser.index < parser.tokens.len() {
         return Err(error("unerwartetes Zeichen".into()));
     }
-    value.cents().map(Some).map_err(error)
+    Ok(value)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -257,5 +277,9 @@ mod tests {
         assert!(evaluate("1,2,3+1").is_err());
         assert!(is_formula("1+1"));
         assert!(!is_formula("-12,50"));
+        // Genau, wie die Tabelle rechnet: 395,6878082… €
+        assert_eq!(evaluate_micro("1699,13*85/365"), Ok(Some(39_568_780_822)));
+        assert_eq!(evaluate_micro("12,5"), Ok(Some(1_250_000_000)));
+        assert_eq!(evaluate_micro(""), Ok(None));
     }
 }

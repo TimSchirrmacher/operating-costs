@@ -104,11 +104,16 @@ pub struct Position {
 pub struct Cost {
     pub id: i32,
     pub position_id: i32,
-    pub amount: i64,
+    /// Betrag in Millionstel Cent: genau, auch wenn eine Rechnung wie `1699,13 * 85 / 365`
+    /// nicht auf Cent aufgeht. Gerundet wird erst die Summe der Position.
+    pub micro: i128,
     /// Leistungszeitraum
     pub from: Date,
     pub to: Date,
 }
+
+/// Millionstel Cent je Cent
+pub const MICRO: i128 = 1_000_000;
 
 #[derive(Clone, Debug)]
 pub struct Meter {
@@ -127,6 +132,8 @@ pub struct Reading {
     /// Stand am Ende dieses Tages
     pub date: Date,
     pub value: i64,
+    /// Von der Zählerverwaltung zu einem Stichtag geschätzt, nicht abgelesen
+    pub estimated: bool,
 }
 
 pub struct Input<'a> {
@@ -141,6 +148,9 @@ pub struct Input<'a> {
     pub readings: &'a [Reading],
     /// Einzelbeträge: (Mietverhältnis, Position) → Cent
     pub direct: &'a BTreeMap<(i32, i32), i64>,
+    /// Einzelbeträge des Leerstands: (Einheit, erster Tag, Position) → Cent, etwa der Anteil
+    /// leerer Wohnungen laut Heizkostenabrechnung
+    pub vacancy_direct: &'a BTreeMap<(i32, Date, i32), i64>,
     /// Abweichend angesetzte Summe der Vorauszahlungen je Mietverhältnis
     pub prepayment_override: &'a BTreeMap<i32, i64>,
 }
@@ -175,10 +185,11 @@ pub struct Total {
 }
 
 impl Total {
-    /// Gesamtkosten in den Schreiben: bei Einzelbeträgen ohne Belege deren Summe
+    /// Gesamtkosten in den Schreiben: bei Einzelbeträgen ohne Belege deren Summe, mit dem
+    /// Leerstand
     pub fn billed(&self) -> i64 {
         if self.key == Key::Direct && self.prorated.is_empty() {
-            self.tenants
+            self.tenants + self.vacancy
         } else {
             self.cost
         }
@@ -346,22 +357,24 @@ pub fn calculate(input: &Input) -> Outcome {
                 continue;
             }
             let service_days = days(cost.from, cost.to);
-            let amount = i128::from(cost.amount);
             micro += i128::from(round_div(
-                amount * 1_000_000 * i128::from(inside),
+                cost.micro * i128::from(inside),
                 i128::from(service_days),
             ));
             prorated.push(Prorated {
                 cost_id: cost.id,
                 days: inside,
                 service_days,
-                amount: round_div(amount * i128::from(inside), i128::from(service_days)),
+                amount: round_div(
+                    cost.micro * i128::from(inside),
+                    i128::from(service_days) * MICRO,
+                ),
             });
         }
         outcome.totals.push(Total {
             position_id: position.id,
             key: position.key,
-            cost: round_div(micro, 1_000_000),
+            cost: round_div(micro, MICRO),
             prorated,
             quantity: None,
             main_meter: None,
@@ -387,7 +400,8 @@ pub fn calculate(input: &Input) -> Outcome {
             if from < cursor {
                 errors.insert(format!(
                     "{}: Die Mietverhältnisse {} und {} überschneiden sich. Bitte in der \
-                     Eingangskontrolle korrigieren.",
+                     Eingangskontrolle korrigieren oder unter „Mietzeiten in dieser Abrechnung“ \
+                     anpassen.",
                     unit.name,
                     previous.map_or("", |p| p.tenant.as_str()),
                     contract.tenant
@@ -522,9 +536,12 @@ pub fn calculate(input: &Input) -> Outcome {
                     )
                 }
                 Key::Direct => {
-                    let amount = part
-                        .contract_id
-                        .and_then(|contract| input.direct.get(&(contract, position.id)));
+                    let amount = match part.contract_id {
+                        Some(contract) => input.direct.get(&(contract, position.id)),
+                        None => input
+                            .vacancy_direct
+                            .get(&(part.unit_id, part.from, position.id)),
+                    };
                     if part.contract_id.is_some() && amount.is_none() {
                         part.errors
                             .push(format!("Der Betrag für {} fehlt.", position.name));
@@ -675,21 +692,27 @@ fn meter_consumption(
 }
 
 /// Stand am Ende des Tages: abgelesen, sonst zwischen zwei Ablesungen geschätzt und auf ganze
-/// Einheiten gerundet, sonst eine Ablesung höchstens `TOLERANCE_DAYS` daneben.
+/// Einheiten gerundet, sonst eine Ablesung höchstens `TOLERANCE_DAYS` daneben. Stände, die die
+/// Zählerverwaltung zu Stichtagen geschätzt hat, zählen nur, wo Ablesungen davor und danach
+/// fehlen, und dann ebenfalls auf ganze Einheiten gerundet. So hängt das Ergebnis nicht davon
+/// ab, zu welchen Stichtagen geschätzt wurde.
 fn meter_value(readings: &[&Reading], date: Date, notes: &mut Vec<String>) -> Result<i64, String> {
-    if let Some(reading) = readings.iter().find(|r| r.date == date) {
+    let real: Vec<&Reading> = readings.iter().copied().filter(|r| !r.estimated).collect();
+    if let Some(reading) = real.iter().find(|r| r.date == date) {
         return Ok(reading.value);
+    }
+    let before = real.iter().rev().find(|r| r.date < date);
+    let after = real.iter().find(|r| r.date > date);
+    if let (Some(before), Some(after)) = (before, after) {
+        return Ok(interpolate(before, after, date));
+    }
+    if let Some(reading) = readings.iter().find(|r| r.date == date) {
+        return Ok(round_div(i128::from(reading.value), 100) * 100);
     }
     let before = readings.iter().rev().find(|r| r.date < date);
     let after = readings.iter().find(|r| r.date > date);
     match (before, after) {
-        (Some(before), Some(after)) => {
-            let span = i128::from(before.date.days_until(after.date));
-            let elapsed = i128::from(before.date.days_until(date));
-            let value =
-                i128::from(before.value) * span + i128::from(after.value - before.value) * elapsed;
-            Ok(round_div(value, span * 100) * 100)
-        }
+        (Some(before), Some(after)) => Ok(interpolate(before, after, date)),
         (Some(near), None) | (None, Some(near))
             if near.date.days_until(date).abs() <= TOLERANCE_DAYS =>
         {
@@ -709,6 +732,14 @@ fn meter_value(readings: &[&Reading], date: Date, notes: &mut Vec<String>) -> Re
         )),
         (None, None) => Err("Es gibt noch keine Ablesung.".into()),
     }
+}
+
+/// Linear zwischen zwei Ständen, auf ganze Einheiten gerundet
+fn interpolate(before: &Reading, after: &Reading, date: Date) -> i64 {
+    let span = i128::from(before.date.days_until(after.date));
+    let elapsed = i128::from(before.date.days_until(date));
+    let value = i128::from(before.value) * span + i128::from(after.value - before.value) * elapsed;
+    round_div(value, span * 100) * 100
 }
 
 /// Vorschlag für die neue monatliche Vorauszahlung nach einer Nachzahlung über der Schwelle:
@@ -911,7 +942,7 @@ mod tests {
                     costs.push(Cost {
                         id: i32::try_from(costs.len()).unwrap(),
                         position_id,
-                        amount: cents(value),
+                        micro: i128::from(cents(value)) * MICRO,
                         from: x(from),
                         to: x(to),
                     });
@@ -923,7 +954,7 @@ mod tests {
             costs.push(Cost {
                 id: 100 + position_id,
                 position_id,
-                amount,
+                micro: i128::from(amount) * MICRO,
                 from: x(45809),
                 to: x(46173),
             });
@@ -978,6 +1009,7 @@ mod tests {
                         meter_id: id,
                         date: x(*serial),
                         value: cents(value),
+                        estimated: false,
                     });
                 }
             }
@@ -993,6 +1025,7 @@ mod tests {
             meters: &meters,
             readings: &readings,
             direct: &direct,
+            vacancy_direct: &BTreeMap::new(),
             prepayment_override: &BTreeMap::new(),
         };
         let outcome = calculate(&input);
@@ -1026,6 +1059,212 @@ mod tests {
         assert_eq!(flat_share.balance, 44_629);
         assert_eq!(outcome.parts.len(), 3);
         assert_eq!(suggestion(frenkel, 24_720, 12_000, 500), None);
+    }
+
+    /// Die Betriebskostenabrechnung 06/2024 bis 05/2025 aus der bisherigen Tabelle: Mieter B ab
+    /// Beginn des Zeitraums, obwohl die Eingangskontrolle erst ab 08/2024 läuft, Mieter A bis
+    /// 31.07.2024 im DG (nur in dieser Abrechnung), die WG ab 15.10.2024, Heizkosten auch für
+    /// den Leerstand und Belege, die als Rechnung nicht auf Cent aufgehen.
+    #[test]
+    fn reproduces_the_spreadsheet_with_tenancies_of_the_statement() {
+        let units = vec![
+            Unit {
+                id: 1,
+                name: "WE1 - EG".into(),
+                area: Some(9096),
+            },
+            Unit {
+                id: 2,
+                name: "WE2 - OG".into(),
+                area: Some(9096),
+            },
+            Unit {
+                id: 3,
+                name: "WE3 - DG".into(),
+                area: Some(8155),
+            },
+        ];
+        let contracts = vec![
+            // Mietzeiten der Abrechnung statt 08/2024 und 10/2024 aus der Eingangskontrolle
+            contract(10, 2, "2024-06-01", None, &[("2024-08-01", 24_720)]),
+            contract(11, 1, "2024-08-01", None, &[("2024-08-01", 20_000)]),
+            contract(
+                12,
+                3,
+                "2024-10-15",
+                None,
+                &[("2024-10-01", 10_000), ("2024-11-01", 20_000)],
+            ),
+            contract(-1, 3, "2007-01-01", Some("2024-07-31"), &[]),
+        ];
+        let positions = vec![
+            position(1, "Heizungskosten", Key::Direct),
+            position(2, "Wasser", Key::Consumption),
+            position(3, "Schmutzwasser", Key::Consumption),
+            position(4, "Niederschlagwasser", Key::Area),
+            position(5, "Abfallgebühren", Key::Area),
+            position(6, "Versicherung", Key::Area),
+            position(7, "Straßenreinigung", Key::Area),
+            position(8, "Strom allgemein", Key::Area),
+            position(9, "Grundsteuer", Key::Area),
+        ];
+        let micro = |text: &str| crate::formula::evaluate_micro(text).unwrap().unwrap();
+        // (von, bis, Position, Betrag oder Rechnung)
+        let rows: [(i64, i64, i32, &str); 34] = [
+            (45444, 45528, 6, "1699,13*85/365"),
+            (45495, 45860, 6, "42,83/365*332"),
+            (45529, 45895, 6, "1341,32"),
+            (45383, 45473, 9, "208,89"),
+            (45383, 45473, 3, "198,95"),
+            (45383, 45473, 4, "47,03"),
+            (45383, 45473, 5, "125,8"),
+            (45383, 45473, 7, "9,53"),
+            (45474, 45565, 9, "208,89"),
+            (45474, 45565, 3, "198,95"),
+            (45474, 45565, 4, "47,03"),
+            (45474, 45565, 5, "125,8"),
+            (45474, 45565, 7, "9,53"),
+            (45566, 45657, 9, "208,9"),
+            (45566, 45657, 3, "198,95"),
+            (45566, 45657, 4, "47,03"),
+            (45566, 45657, 5, "30,92"),
+            (45566, 45657, 7, "9,53"),
+            (45566, 45657, 5, "23,72"),
+            (45658, 45747, 9, "218,93"),
+            (45658, 45747, 3, "229,39"),
+            (45658, 45747, 4, "58,58"),
+            (45658, 45747, 5, "115,38"),
+            (45658, 45747, 7, "11,89"),
+            (45748, 45838, 9, "218,93"),
+            (45748, 45838, 3, "229,39"),
+            (45748, 45838, 4, "58,58"),
+            (45748, 45838, 5, "115,38"),
+            (45748, 45838, 7, "11,89"),
+            (45444, 45808, 2, "(240*2,11+156,6)*1,07"),
+            (45444, 45808, 8, "(89,4+0,3536*129)*1,19"),
+            // Schon die nächste Abrechnung
+            (45839, 45930, 9, "218,93"),
+            (45839, 45930, 3, "229,39"),
+            (45809, 46173, 2, "702,64"),
+        ];
+        let costs: Vec<Cost> = rows
+            .iter()
+            .enumerate()
+            .map(|(id, (from, to, position_id, amount))| Cost {
+                id: i32::try_from(id).unwrap(),
+                position_id: *position_id,
+                micro: micro(amount),
+                from: x(*from),
+                to: x(*to),
+            })
+            .collect();
+        let mut meters = Vec::new();
+        let mut readings = Vec::new();
+        type Values<'a> = &'a [(i64, &'a str, &'a str)];
+        let raw: [(i32, Values); 3] = [
+            (
+                1,
+                &[
+                    (45444, "3502", "263"),
+                    (45504, "3502", "263"),
+                    (45505, "3502", "263"),
+                    (45822, "3573", "275"),
+                ],
+            ),
+            (2, &[(45444, "389", "399"), (45822, "447,59", "401")]),
+            (
+                3,
+                &[
+                    (45444, "3629", "329"),
+                    (45504, "3653", "335"),
+                    (45580, "3653", "335"),
+                    (45822, "3727", "338"),
+                ],
+            ),
+        ];
+        for (unit_id, values) in raw {
+            for (offset, name) in [(0, "Bad"), (1, "Waschmaschine")] {
+                let id = unit_id * 10 + offset;
+                meters.push(Meter {
+                    id,
+                    unit_id: Some(unit_id),
+                    kind: "Wasser".into(),
+                    name: name.into(),
+                    installed: None,
+                    removed: None,
+                });
+                for (serial, bath, washer) in values {
+                    let value = if offset == 0 { bath } else { washer };
+                    readings.push(Reading {
+                        meter_id: id,
+                        date: x(*serial),
+                        value: cents(value),
+                        estimated: false,
+                    });
+                }
+            }
+        }
+        // Von der Zählerverwaltung geschätzt: zählt nicht, wo Ablesungen davor und danach liegen
+        readings.push(Reading {
+            meter_id: 20,
+            date: x(45808),
+            value: 44_542,
+            estimated: true,
+        });
+        let direct = BTreeMap::from([
+            ((10, 1), 156_245),
+            ((-1, 1), 5_681),
+            ((11, 1), 53_364),
+            ((12, 1), 67_423),
+        ]);
+        let vacancy_direct = BTreeMap::from([((1, x(45444), 1), 4_129), ((3, x(45505), 1), 6_312)]);
+        let prepayment_override = BTreeMap::from([(10, 296_640), (-1, 37_000)]);
+        let input = Input {
+            from: x(45444),
+            to: x(45808),
+            units: &units,
+            contracts: &contracts,
+            positions: &positions,
+            costs: &costs,
+            meters: &meters,
+            readings: &readings,
+            direct: &direct,
+            vacancy_direct: &vacancy_direct,
+            prepayment_override: &prepayment_override,
+        };
+        let outcome = calculate(&input);
+        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+        assert_eq!(outcome.days, 365);
+        let totals: Vec<i64> = outcome.totals.iter().map(|t| t.billed()).collect();
+        assert_eq!(
+            totals,
+            [
+                293_154, 70_941, 84_664, 20_741, 41_464, 145_246, 4_206, 16_067, 85_234
+            ]
+        );
+        assert_eq!(outcome.total(2).unwrap().quantity, Some(24_000));
+        // (Mietverhältnis, Einheit, von, Kosten, Ergebnis) wie in der Tabelle
+        let expected: [(Option<i32>, i32, i64, i64, i64); 6] = [
+            (Some(10), 2, 45444, 301_895, -5_255),
+            (Some(-1), 3, 45444, 41_321, -4_321),
+            (None, 1, 45444, 22_186, 0),
+            (Some(11), 1, 45505, 194_572, 5_428),
+            (None, 3, 45505, 26_217, 0),
+            (Some(12), 3, 45580, 175_528, -25_528),
+        ];
+        for (contract_id, unit_id, from, cost, balance) in expected {
+            let part = outcome
+                .parts
+                .iter()
+                .find(|p| p.unit_id == unit_id && p.from == x(from))
+                .unwrap();
+            assert_eq!(part.contract_id, contract_id);
+            assert_eq!((part.cost, part.balance), (cost, balance), "{part:?}");
+        }
+        assert_eq!(outcome.parts.len(), 6);
+        let flat_share = outcome.part(12).unwrap();
+        assert_eq!(flat_share.prepayments.parts, [(1, 10_000), (7, 20_000)]);
+        assert_eq!(flat_share.line(2).unwrap().quantity, Some(7_300));
     }
 
     #[test]
@@ -1067,14 +1306,14 @@ mod tests {
             Cost {
                 id: 1,
                 position_id: 1,
-                amount: 36_500,
+                micro: 36_500 * MICRO,
                 from: d("2026-01-01"),
                 to: d("2026-12-31"),
             },
             Cost {
                 id: 2,
                 position_id: 2,
-                amount: 73_000,
+                micro: 73_000 * MICRO,
                 from: d("2026-01-01"),
                 to: d("2026-12-31"),
             },
@@ -1089,6 +1328,7 @@ mod tests {
             meters: &[],
             readings: &[],
             direct: &BTreeMap::new(),
+            vacancy_direct: &BTreeMap::new(),
             prepayment_override: &BTreeMap::from([(3, 100_000)]),
         };
         let outcome = calculate(&input);
@@ -1165,11 +1405,13 @@ mod tests {
                 meter_id: 1,
                 date: d("2026-01-03"),
                 value: 10_000,
+                estimated: false,
             },
             Reading {
                 meter_id: 1,
                 date: d("2026-11-30"),
                 value: 20_000,
+                estimated: false,
             },
         ];
         let input = Input {
@@ -1182,6 +1424,7 @@ mod tests {
             meters: &meters,
             readings: &readings,
             direct: &BTreeMap::from([((3, 3), 50_000)]),
+            vacancy_direct: &BTreeMap::new(),
             prepayment_override: &BTreeMap::new(),
         };
         let outcome = calculate(&input);
@@ -1209,6 +1452,7 @@ mod tests {
             meter_id: 1,
             date: d("2026-12-31"),
             value: 21_000,
+            estimated: false,
         });
         let outcome = calculate(&Input {
             readings: &readings,
@@ -1248,21 +1492,25 @@ mod tests {
                 meter_id: 1,
                 date: d("2025-12-31"),
                 value: 100_000,
+                estimated: false,
             },
             Reading {
                 meter_id: 1,
                 date: d("2026-04-30"),
                 value: 104_000,
+                estimated: false,
             },
             Reading {
                 meter_id: 2,
                 date: d("2026-04-30"),
                 value: 0,
+                estimated: false,
             },
             Reading {
                 meter_id: 2,
                 date: d("2027-01-10"),
                 value: 9_000,
+                estimated: false,
             },
         ];
         // Bis 31.12.: 0 + 90 * 245/255 = 86,47 → geschätzt 86

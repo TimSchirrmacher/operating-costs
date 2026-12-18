@@ -1,4 +1,5 @@
 mod builder;
+mod bundle;
 mod calc;
 mod config;
 mod date;
@@ -26,6 +27,7 @@ Verwendung: operating-costs <Befehl>
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_transaction_parts.sql"),
+    include_str!("../migrations/0003_tenancies.sql"),
 ];
 
 fn main() -> ExitCode {

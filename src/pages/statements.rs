@@ -11,7 +11,10 @@ use axum::{
 use serde::Deserialize;
 use tokio_postgres::GenericClient;
 
-use super::{BASE, ConfirmForm, Fields, NoticeQuery, field, parse_date, quantity, redirect_with};
+use super::{
+    BASE, ConfirmForm, Fields, NoticeQuery, field, optional_date, parse_date, quantity,
+    redirect_with,
+};
 use crate::{
     calc::Key,
     date::Date,
@@ -402,14 +405,14 @@ pub async fn update(
 /// Legt für jedes Mietverhältnis im Zeitraum ein Schreiben an, mit Empfänger und Anrede des
 /// letzten Schreibens an diese Mieter. `remove` entfernt Schreiben an Mietverhältnisse, die
 /// nicht mehr dazugehören. Gibt deren Zahl zurück.
-async fn sync_letters(
+pub(super) async fn sync_letters(
     state: &Shared,
     db: &impl GenericClient,
     statement: &Statement,
     remove: bool,
 ) -> Result<u64, AppError> {
     let property = model::property(db, statement.property_id).await?;
-    let contracts: Vec<model::ContractRow> = model::contracts(db, &statement.unit_ids)
+    let contracts: Vec<model::ContractRow> = model::statement_contracts(db, statement)
         .await?
         .into_iter()
         .filter(|c| {
@@ -498,6 +501,8 @@ pub struct TotalRow {
 pub struct PartRow {
     pub unit: String,
     pub tenant: String,
+    /// "angepasst" (Mietzeit weicht von der Eingangskontrolle ab), "nur hier" oder ""
+    pub origin: &'static str,
     pub period: String,
     pub partial: bool,
     pub cost: String,
@@ -527,7 +532,8 @@ pub struct DirectColumn {
 }
 
 pub struct DirectRow {
-    pub letter_id: i32,
+    /// Anfang der Feldnamen: "d<Schreiben>" oder beim Leerstand "v<Einheit>_<erster Tag>"
+    pub field: String,
     pub tenant: String,
     pub unit: String,
     pub values: Vec<(i32, String)>,
@@ -559,9 +565,38 @@ struct Page {
     matrix: Vec<MatrixRow>,
     direct_columns: Vec<DirectColumn>,
     direct_rows: Vec<DirectRow>,
+    tenancies: Vec<TenancyView>,
+    unit_choices: Vec<Choice>,
+    contract_choices: Vec<Choice>,
     ready: usize,
     generated: usize,
     letters: usize,
+}
+
+/// Abweichende Mietzeit oder Mietverhältnis nur dieser Abrechnung, für die Seite
+pub struct TenancyView {
+    pub id: i32,
+    pub unit: String,
+    pub tenant: String,
+    pub period: String,
+    pub origin: String,
+}
+
+/// "08/2024 – 09/2026" oder "08/2024 – offen"
+fn month_range(start: Date, end: Option<Date>) -> String {
+    format!(
+        "{} – {}",
+        start.short_month(),
+        end.map_or_else(|| "offen".to_owned(), Date::short_month)
+    )
+}
+
+fn day_range(start: Date, end: Option<Date>) -> String {
+    format!(
+        "{} – {}",
+        start,
+        end.map_or_else(|| "offen".to_owned(), |e| e.to_string())
+    )
 }
 
 fn signed(balance: i64) -> (&'static str, String) {
@@ -668,9 +703,15 @@ pub async fn page(
                 ready += 1;
             }
         }
+        let contract = part.contract_id.and_then(|c| view.contract(c));
         parts.push(PartRow {
             unit: view.unit_name(part.unit_id),
             tenant,
+            origin: match contract {
+                Some(c) if c.local => "nur hier",
+                Some(c) if c.original.is_some() => "angepasst",
+                _ => "",
+            },
             period: format!("{} – {} ({} Tage)", part.from, part.to, part.days),
             partial: part.is_partial(days),
             cost: euro(part.cost),
@@ -754,7 +795,7 @@ pub async fn page(
         .map(|letter| {
             let part = view.outcome.part(letter.contract_id);
             DirectRow {
-                letter_id: letter.id,
+                field: format!("d{}", letter.id),
                 tenant: view
                     .contract(letter.contract_id)
                     .map_or(letter.tenant.clone(), |c| c.tenant().to_owned()),
@@ -776,7 +817,81 @@ pub async fn page(
             }
         })
         .collect();
+    // Leerstand, etwa mit seinem Anteil an der Heizkostenabrechnung
+    for part in outcome
+        .parts
+        .iter()
+        .filter(|p| p.contract_id.is_none() && !direct_positions.is_empty())
+    {
+        let key = model::vacancy_key(part.unit_id, part.from);
+        let values = view.statement.vacancy_direct.get(&key);
+        direct_rows.push(DirectRow {
+            field: format!("v{}_{}", part.unit_id, part.from.iso()),
+            tenant: format!("Leerstand {}", day_range(part.from, Some(part.to))),
+            unit: view.unit_name(part.unit_id),
+            values: direct_positions
+                .iter()
+                .map(|p| {
+                    (
+                        p.id,
+                        values
+                            .and_then(|v| v.get(&p.id.to_string()))
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect(),
+        });
+    }
     direct_rows.sort_by(|a, b| a.unit.cmp(&b.unit));
+
+    // Mietzeiten der Abrechnung
+    let tenancies = view
+        .tenancies
+        .iter()
+        .map(|t| {
+            let contract = t.contract_id.and_then(|c| view.contract(c));
+            TenancyView {
+                id: t.id,
+                unit: view.unit_name(t.unit_id),
+                tenant: contract.map_or_else(|| t.tenant.clone(), |c| c.tenant().to_owned()),
+                period: day_range(t.start, t.end),
+                origin: match contract.and_then(|c| c.original) {
+                    Some((start, end)) => format!("Eingangskontrolle {}", month_range(start, end)),
+                    None if t.contract_id.is_some() => {
+                        "Mietverhältnis nicht mehr in den Einheiten".into()
+                    }
+                    None => "nur in dieser Abrechnung".into(),
+                },
+            }
+        })
+        .collect();
+    let unit_choices = view
+        .statement
+        .unit_ids
+        .iter()
+        .map(|id| Choice {
+            value: id.to_string(),
+            label: view.unit_name(*id),
+        })
+        .collect();
+    let contract_choices = view
+        .contracts
+        .iter()
+        .filter(|c| !c.local)
+        .map(|c| {
+            let (start, end) = c.original.unwrap_or((c.calc.start, c.calc.end));
+            Choice {
+                value: c.id().to_string(),
+                label: format!(
+                    "{} · {} ({})",
+                    view.unit_name(c.calc.unit_id),
+                    c.tenant(),
+                    month_range(start, end)
+                ),
+            }
+        })
+        .collect();
 
     let deadline = view.statement.deadline();
     render(&Page {
@@ -802,6 +917,9 @@ pub async fn page(
         matrix,
         direct_columns,
         direct_rows,
+        tenancies,
+        unit_choices,
+        contract_choices,
         ready,
         generated,
         letters: view.letters.len(),
@@ -844,10 +962,154 @@ pub async fn save_direct(
             changed += 1;
         }
     }
+    // Leerstand: Felder v<Einheit>_<erster Tag>_<Position>
+    let mut vacancy = model::VacancyDirect::new();
+    for (name, value) in &fields {
+        let Some(rest) = name.strip_prefix('v') else {
+            continue;
+        };
+        let Some((key, position)) = rest.rsplit_once('_') else {
+            continue;
+        };
+        let Some((unit, from)) = key.split_once('_') else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() || !positions.iter().any(|p| p.id.to_string() == position) {
+            continue;
+        }
+        let Some(from) = Date::parse(from) else {
+            continue;
+        };
+        let Ok(unit) = unit.parse::<i32>() else {
+            continue;
+        };
+        vacancy
+            .entry(model::vacancy_key(unit, from))
+            .or_default()
+            .insert(position.to_owned(), value.to_owned());
+    }
+    if vacancy != statement.vacancy_direct {
+        tx.execute(
+            "UPDATE operating_costs.statements SET vacancy_direct = $2, updated_at = now()
+             WHERE id = $1",
+            &[&id, &serde_json::to_value(&vacancy)?],
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(redirect_with(
         &format!("{BASE}/abrechnungen/{id}"),
         &format!("Einzelbeträge gespeichert ({changed} Schreiben geändert)."),
+    ))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct TenancyForm {
+    pub einheit: String,
+    /// Mietverhältnis der Eingangskontrolle; leer: nur in dieser Abrechnung
+    pub vertrag: String,
+    pub mieter: String,
+    pub von: String,
+    pub bis: String,
+    pub sprache: String,
+}
+
+/// Mietzeit eines Mietverhältnisses in dieser Abrechnung ändern oder eines nur für diese
+/// Abrechnung anlegen
+pub async fn save_tenancy(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<TenancyForm>,
+) -> PageResult {
+    let db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    let back = format!("{BASE}/abrechnungen/{id}");
+    let start = match parse_date(&form.von, "Mietzeit von") {
+        Ok(date) => date,
+        Err(message) => return Ok(redirect_with(&back, &message)),
+    };
+    let end = match optional_date(&form.bis, "Mietzeit bis") {
+        Ok(date) => date,
+        Err(message) => return Ok(redirect_with(&back, &message)),
+    };
+    if end.is_some_and(|end| end < start) {
+        return Ok(redirect_with(&back, "Die Mietzeit endet vor ihrem Anfang."));
+    }
+    if let Ok(contract_id) = form.vertrag.parse::<i32>() {
+        let contracts = model::contracts(&**db, &statement.unit_ids).await?;
+        let Some(contract) = contracts.iter().find(|c| c.id() == contract_id) else {
+            return Ok(redirect_with(
+                &back,
+                "Das Mietverhältnis gehört nicht zu den Einheiten der Abrechnung.",
+            ));
+        };
+        db.execute(
+            "INSERT INTO operating_costs.tenancies
+                 (statement_id, contract_id, unit_id, start_date, end_date)
+             VALUES ($1, $2, $3, $4::text::date, $5::text::date)
+             ON CONFLICT (statement_id, contract_id) DO UPDATE
+             SET start_date = excluded.start_date, end_date = excluded.end_date",
+            &[
+                &id,
+                &contract_id,
+                &contract.calc.unit_id,
+                &start.iso(),
+                &end.map(Date::iso),
+            ],
+        )
+        .await?;
+    } else {
+        let Some(unit_id) = form
+            .einheit
+            .parse::<i32>()
+            .ok()
+            .filter(|u| statement.unit_ids.contains(u))
+        else {
+            return Ok(redirect_with(&back, "Bitte die Einheit wählen."));
+        };
+        if form.mieter.trim().is_empty() {
+            return Ok(redirect_with(&back, "Bitte die Mieter eintragen."));
+        }
+        let language = if form.sprache == "en" { "en" } else { "de" };
+        db.execute(
+            "INSERT INTO operating_costs.tenancies
+                 (statement_id, unit_id, tenant, start_date, end_date, language)
+             VALUES ($1, $2, $3, $4::text::date, $5::text::date, $6)",
+            &[
+                &id,
+                &unit_id,
+                &form.mieter.trim(),
+                &start.iso(),
+                &end.map(Date::iso),
+                &language,
+            ],
+        )
+        .await?;
+    }
+    sync_letters(&state, &**db, &statement, true).await?;
+    Ok(redirect_with(
+        &back,
+        "Mietzeit gespeichert. Schon erzeugte Schreiben bitte neu erzeugen.",
+    ))
+}
+
+pub async fn delete_tenancy(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+    let db = state.db().await?;
+    let statement_id: i32 = db
+        .query_opt(
+            "DELETE FROM operating_costs.tenancies WHERE id = $1 RETURNING statement_id",
+            &[&id],
+        )
+        .await?
+        .ok_or(AppError::NotFound)?
+        .get(0);
+    let statement = model::statement(&**db, statement_id).await?;
+    sync_letters(&state, &**db, &statement, true).await?;
+    Ok(redirect_with(
+        &format!("{BASE}/abrechnungen/{statement_id}"),
+        "Mietzeit entfernt: es gilt wieder die Eingangskontrolle.",
     ))
 }
 

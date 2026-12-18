@@ -25,6 +25,25 @@ pub fn is_missing_access(error: &tokio_postgres::Error) -> bool {
     .any(|code| error.code() == Some(code))
 }
 
+/// Darf die Rolle die Tabelle eines anderen Service lesen? Vorher fragen statt den Fehler
+/// abzufangen: in einer Transaktion (Import) bricht ein Fehler sonst alles ab.
+pub async fn readable(
+    db: &impl GenericClient,
+    schema: &str,
+    table: &str,
+) -> Result<bool, AppError> {
+    Ok(db
+        .query_one(
+            "SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                            WHERE n.nspname = $1 AND c.relname = $2
+                              AND has_schema_privilege(n.oid, 'USAGE')
+                              AND has_table_privilege(c.oid, 'SELECT'))",
+            &[&schema, &table],
+        )
+        .await?
+        .get(0))
+}
+
 /// Fehler beim Lesen fremder Daten: fehlt das Recht, eine verständliche Seite
 fn foreign(what: &str) -> impl Fn(tokio_postgres::Error) -> AppError + '_ {
     move |error| {
@@ -211,6 +230,10 @@ pub struct ContractRow {
     pub calc: calc::Contract,
     /// Sprache der Schreiben: "de" oder "en"
     pub language: String,
+    /// Nur in dieser Abrechnung, nicht in der Eingangskontrolle (negative ID)
+    pub local: bool,
+    /// Mietzeit laut Eingangskontrolle, wenn die Abrechnung eine andere verwendet
+    pub original: Option<(Date, Option<Date>)>,
 }
 
 impl ContractRow {
@@ -270,8 +293,106 @@ pub async fn contracts(
                 amounts: amounts.remove(&id).unwrap_or_default(),
             },
             language: row.get(5),
+            local: false,
+            original: None,
         });
     }
+    Ok(contracts)
+}
+
+/// Mietzeit einer Abrechnung, die von der Eingangskontrolle abweicht, oder ein
+/// Mietverhältnis nur dieser Abrechnung
+#[derive(Clone, Debug)]
+pub struct TenancyRow {
+    pub id: i32,
+    /// Mietverhältnis der Eingangskontrolle; leer: nur in dieser Abrechnung
+    pub contract_id: Option<i32>,
+    pub unit_id: i32,
+    pub tenant: String,
+    pub start: Date,
+    pub end: Option<Date>,
+    pub language: String,
+}
+
+impl TenancyRow {
+    /// Kennung in Rechnung und Schreiben: das Mietverhältnis der Eingangskontrolle, negativ
+    /// für eines nur dieser Abrechnung
+    pub fn contract_key(&self) -> i32 {
+        self.contract_id.unwrap_or(-self.id)
+    }
+}
+
+pub async fn tenancies(
+    db: &impl GenericClient,
+    statement_id: i32,
+) -> Result<Vec<TenancyRow>, AppError> {
+    let rows = db
+        .query(
+            "SELECT id, contract_id, unit_id, tenant,
+                    to_char(start_date, 'YYYY-MM-DD'), to_char(end_date, 'YYYY-MM-DD'), language
+             FROM operating_costs.tenancies WHERE statement_id = $1
+             ORDER BY unit_id, start_date, id",
+            &[&statement_id],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(TenancyRow {
+                id: row.get(0),
+                contract_id: row.get(1),
+                unit_id: row.get(2),
+                tenant: row.get(3),
+                start: required_date(row, 4)?,
+                end: date(row, 5),
+                language: row.get(6),
+            })
+        })
+        .collect()
+}
+
+/// Mietverhältnisse einer Abrechnung: die der Eingangskontrolle mit den abweichenden
+/// Mietzeiten der Abrechnung, dazu die nur in dieser Abrechnung
+pub fn apply_tenancies(
+    contracts: &mut Vec<ContractRow>,
+    tenancies: &[TenancyRow],
+    unit_ids: &[i32],
+) {
+    for tenancy in tenancies {
+        match tenancy.contract_id {
+            Some(id) => {
+                if let Some(contract) = contracts.iter_mut().find(|c| c.id() == id) {
+                    contract.original = Some((contract.calc.start, contract.calc.end));
+                    contract.calc.start = tenancy.start;
+                    contract.calc.end = tenancy.end;
+                }
+            }
+            None if unit_ids.contains(&tenancy.unit_id) => contracts.push(ContractRow {
+                calc: calc::Contract {
+                    id: tenancy.contract_key(),
+                    tenant: tenancy.tenant.clone(),
+                    unit_id: tenancy.unit_id,
+                    start: tenancy.start,
+                    end: tenancy.end,
+                    amounts: Vec::new(),
+                },
+                language: tenancy.language.clone(),
+                local: true,
+                original: None,
+            }),
+            None => {}
+        }
+    }
+    contracts.sort_by_key(|c| (c.calc.start, c.id()));
+}
+
+/// Mietverhältnisse der Einheiten einer Abrechnung mit deren abweichenden Mietzeiten
+pub async fn statement_contracts(
+    db: &impl GenericClient,
+    statement: &Statement,
+) -> Result<Vec<ContractRow>, AppError> {
+    let mut contracts = contracts(db, &statement.unit_ids).await?;
+    let tenancies = tenancies(db, statement.id).await?;
+    apply_tenancies(&mut contracts, &tenancies, &statement.unit_ids);
     Ok(contracts)
 }
 
@@ -425,11 +546,17 @@ pub struct CostRow {
 }
 
 impl CostRow {
+    /// Für die Rechnung: mit Rechnung so genau wie in einer Tabelle, sonst der Betrag
     pub fn calc(&self) -> calc::Cost {
+        let exact = crate::formula::evaluate_micro(&self.formula)
+            .ok()
+            .flatten()
+            // Nur, solange die Rechnung zum gespeicherten Betrag passt
+            .filter(|micro| (micro - i128::from(self.amount) * calc::MICRO).abs() < calc::MICRO);
         calc::Cost {
             id: self.id,
             position_id: self.position_id,
-            amount: self.amount,
+            micro: exact.unwrap_or(i128::from(self.amount) * calc::MICRO),
             from: self.from,
             to: self.to,
         }
@@ -478,6 +605,8 @@ pub struct MeterRow {
     pub installed: Option<Date>,
     pub removed: Option<Date>,
     pub note: String,
+    /// Berechneter Zähler der Zählerverwaltung (aus anderen Zählern)
+    pub derived: bool,
 }
 
 impl MeterRow {
@@ -525,6 +654,7 @@ pub async fn meters(db: &impl GenericClient, property_id: i32) -> Result<Vec<Met
             installed: date(row, 5),
             removed: date(row, 6),
             note: row.get(7),
+            derived: false,
         })
         .collect())
 }
@@ -548,6 +678,7 @@ pub async fn readings(
                 meter_id: row.get(0),
                 date: required_date(row, 1)?,
                 value: row.get(2),
+                estimated: false,
             })
         })
         .collect()
@@ -568,19 +699,23 @@ pub async fn meter_source(
     db: &impl GenericClient,
     property_id: i32,
 ) -> Result<MeterSource, AppError> {
-    let rows = match db
-        .query(
-            "SELECT id, unit_id, kind, name, number, to_char(installed, 'YYYY-MM-DD'),
-                    to_char(removed, 'YYYY-MM-DD'), note
-             FROM meters.meters WHERE property_id = $1
-             ORDER BY unit_id NULLS LAST, kind, installed NULLS FIRST, name, id",
-            &[&property_id],
-        )
-        .await
-    {
-        Ok(rows) => rows,
-        Err(error) if is_missing_access(&error) => Vec::new(),
-        Err(error) => return Err(error.into()),
+    let rows = if readable(db, "meters", "meters").await? {
+        match db
+            .query(
+                "SELECT id, unit_id, kind, name, number, to_char(installed, 'YYYY-MM-DD'),
+                        to_char(removed, 'YYYY-MM-DD'), note, derived
+                 FROM meters.meters WHERE property_id = $1
+                 ORDER BY unit_id NULLS LAST, kind, installed NULLS FIRST, name, id",
+                &[&property_id],
+            )
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) if is_missing_access(&error) => Vec::new(),
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        Vec::new()
     };
     if rows.is_empty() {
         return Ok(MeterSource {
@@ -600,11 +735,13 @@ pub async fn meter_source(
             installed: date(row, 5),
             removed: date(row, 6),
             note: row.get(7),
+            derived: row.get(8),
         })
         .collect();
     let rows = db
         .query(
-            "SELECT r.meter_id, to_char(r.read_on, 'YYYY-MM-DD'), round(r.value * 100)::bigint
+            "SELECT r.meter_id, to_char(r.read_on, 'YYYY-MM-DD'), round(r.value * 100)::bigint,
+                    r.source = 'estimated'
              FROM meters.readings r JOIN meters.meters m ON m.id = r.meter_id
              WHERE m.property_id = $1 ORDER BY r.read_on, r.meter_id",
             &[&property_id],
@@ -617,6 +754,7 @@ pub async fn meter_source(
                 meter_id: row.get(0),
                 date: required_date(row, 1)?,
                 value: row.get(2),
+                estimated: row.get(3),
             })
         })
         .collect::<Result<_, AppError>>()?;
@@ -717,16 +855,7 @@ pub fn parse_transaction_key(key: &str) -> Option<(i64, i16)> {
 
 /// Darf operating-costs die Teile aufgeteilter Umsätze lesen (Rolle receipts_reader)?
 pub async fn parts_readable(db: &impl GenericClient) -> Result<bool, AppError> {
-    Ok(db
-        .query_one(
-            "SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                            WHERE n.nspname = 'receipts' AND c.relname = 'parts'
-                              AND has_schema_privilege(n.oid, 'USAGE')
-                              AND has_table_privilege(c.oid, 'SELECT'))",
-            &[],
-        )
-        .await?
-        .get(0))
+    readable(db, "receipts", "parts").await
 }
 
 /// Ganze Umsätze der Kategorien; aufgeteilte stattdessen mit ihren Teilen, jeder Teil in
@@ -895,6 +1024,9 @@ impl Sender {
 
 /// Der Absender, den rent-letters unter /objekte/schreiben/absender pflegt. Ohne Leserecht leer.
 pub async fn sender(db: &impl GenericClient) -> Result<Sender, AppError> {
+    if !readable(db, "rent_letters", "sender").await? {
+        return Ok(Sender::default());
+    }
     let row = match db
         .query_opt(
             "SELECT name, street, postal_code, city, phone, email, iban, bank, signature, plural
@@ -1018,6 +1150,19 @@ impl Settings {
     }
 }
 
+/// Einzelbeträge des Leerstands: "<Einheit>/<erster Tag>" → Position (ID als Text) → Betrag
+pub type VacancyDirect = BTreeMap<String, BTreeMap<String, String>>;
+
+/// Schlüssel eines Leerstands in `VacancyDirect`
+pub fn vacancy_key(unit_id: i32, from: Date) -> String {
+    format!("{unit_id}/{}", from.iso())
+}
+
+pub fn parse_vacancy_key(key: &str) -> Option<(i32, Date)> {
+    let (unit, from) = key.split_once('/')?;
+    Some((unit.parse().ok()?, Date::parse(from)?))
+}
+
 #[derive(Clone, Debug)]
 pub struct Statement {
     pub id: i32,
@@ -1027,6 +1172,7 @@ pub struct Statement {
     pub letter_date: Date,
     pub unit_ids: Vec<i32>,
     pub settings: Settings,
+    pub vacancy_direct: VacancyDirect,
 }
 
 impl Statement {
@@ -1041,7 +1187,8 @@ impl Statement {
 }
 
 const STATEMENT_COLUMNS: &str = "id, property_id, to_char(period_from, 'YYYY-MM-DD'),
-    to_char(period_to, 'YYYY-MM-DD'), to_char(letter_date, 'YYYY-MM-DD'), unit_ids, settings";
+    to_char(period_to, 'YYYY-MM-DD'), to_char(letter_date, 'YYYY-MM-DD'), unit_ids, settings,
+    vacancy_direct";
 
 fn statement_from(row: &Row) -> Result<Statement, AppError> {
     Ok(Statement {
@@ -1054,6 +1201,7 @@ fn statement_from(row: &Row) -> Result<Statement, AppError> {
         settings: serde_json::from_value::<Settings>(row.get(6))
             .unwrap_or_default()
             .with_english_defaults(),
+        vacancy_direct: serde_json::from_value(row.get(7)).unwrap_or_default(),
     })
 }
 
@@ -1198,6 +1346,9 @@ pub async fn last_address(
         .await?;
     if let Some(own) = own {
         return Ok(Some(row(own)));
+    }
+    if !readable(db, "rent_letters", "letters").await? {
+        return Ok(None);
     }
     match db
         .query_opt(

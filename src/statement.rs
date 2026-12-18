@@ -14,7 +14,7 @@ use crate::{
     formula,
     model::{
         self, ContractRow, CostRow, LetterRow, MeterRow, PositionRow, Property, Sender, Statement,
-        UnitRow, is_missing_access,
+        TenancyRow, UnitRow, is_missing_access,
     },
     store::Store,
     web::{AppError, Shared},
@@ -35,8 +35,10 @@ pub struct View {
     /// Alle Einheiten des Objekts
     pub units: Vec<UnitRow>,
     pub statement: Statement,
-    /// Mietverhältnisse der Einheiten der Abrechnung
+    /// Mietverhältnisse der Einheiten der Abrechnung, mit den Mietzeiten der Abrechnung
     pub contracts: Vec<ContractRow>,
+    /// Abweichende Mietzeiten und Mietverhältnisse nur dieser Abrechnung
+    pub tenancies: Vec<TenancyRow>,
     pub positions: Vec<PositionRow>,
     pub costs: Vec<CostRow>,
     pub letters: Vec<LetterRow>,
@@ -50,7 +52,9 @@ pub struct Data {
     pub property: Property,
     pub units: Vec<UnitRow>,
     pub statement: Statement,
+    /// Mietverhältnisse der Eingangskontrolle; `compute` wendet `tenancies` darauf an
     pub contracts: Vec<ContractRow>,
+    pub tenancies: Vec<TenancyRow>,
     pub positions: Vec<PositionRow>,
     pub costs: Vec<CostRow>,
     pub meters: Vec<MeterRow>,
@@ -65,8 +69,10 @@ impl View {
         let property = model::property(db, statement.property_id).await?;
         let units = model::units(db, property.id).await?;
         let contracts = model::contracts(db, &statement.unit_ids).await?;
+        let tenancies = model::tenancies(db, statement.id).await?;
         let source = model::meter_source(db, property.id).await?;
         Ok(Self::compute(Data {
+            tenancies,
             positions: model::positions(db, property.id).await?,
             costs: model::costs(db, property.id).await?,
             meters: source.meters,
@@ -80,7 +86,12 @@ impl View {
         }))
     }
 
-    pub fn compute(data: Data) -> Self {
+    pub fn compute(mut data: Data) -> Self {
+        model::apply_tenancies(
+            &mut data.contracts,
+            &data.tenancies,
+            &data.statement.unit_ids,
+        );
         let mut input_errors: BTreeMap<i32, Vec<String>> = BTreeMap::new();
         let mut direct = BTreeMap::new();
         let mut prepayment_override = BTreeMap::new();
@@ -111,6 +122,27 @@ impl View {
                 input_errors.insert(letter.id, errors);
             }
         }
+        // Einzelbeträge des Leerstands
+        let mut vacancy_direct = BTreeMap::new();
+        let mut vacancy_errors = Vec::new();
+        for (key, values) in &data.statement.vacancy_direct {
+            let Some((unit_id, from)) = model::parse_vacancy_key(key) else {
+                continue;
+            };
+            for position in data.positions.iter().filter(|p| p.key == Key::Direct) {
+                let text = values
+                    .get(&position.id.to_string())
+                    .map_or("", String::as_str);
+                match formula::evaluate(text) {
+                    Ok(Some(amount)) => {
+                        vacancy_direct.insert((unit_id, from, position.id), amount);
+                    }
+                    Ok(None) => {}
+                    Err(message) => vacancy_errors
+                        .push(format!("Leerstand ab {from}, {}: {message}", position.name)),
+                }
+            }
+        }
         let included: Vec<calc::Unit> = data
             .units
             .iter()
@@ -122,7 +154,7 @@ impl View {
         let positions: Vec<calc::Position> = data.positions.iter().map(PositionRow::calc).collect();
         let costs: Vec<calc::Cost> = data.costs.iter().map(CostRow::calc).collect();
         let meters: Vec<calc::Meter> = data.meters.iter().map(MeterRow::calc).collect();
-        let outcome = calc::calculate(&calc::Input {
+        let mut outcome = calc::calculate(&calc::Input {
             from: data.statement.from,
             to: data.statement.to,
             units: &included,
@@ -132,13 +164,16 @@ impl View {
             meters: &meters,
             readings: &data.readings,
             direct: &direct,
+            vacancy_direct: &vacancy_direct,
             prepayment_override: &prepayment_override,
         });
+        outcome.errors.extend(vacancy_errors);
         Self {
             property: data.property,
             units: data.units,
             statement: data.statement,
             contracts: data.contracts,
+            tenancies: data.tenancies,
             positions: data.positions,
             costs: data.costs,
             letters: data.letters,
@@ -643,6 +678,8 @@ pub mod sample {
                 },
                 // Das zweite Schreiben englisch, damit beide Vorlagen geprüft werden
                 language: if id == 2 { "en" } else { "de" }.into(),
+                local: false,
+                original: None,
             };
         let unit = |id: i32, name: &str, area: i64| UnitRow {
             id,
@@ -671,11 +708,13 @@ pub mod sample {
             installed: None,
             removed: None,
             note: String::new(),
+            derived: false,
         };
         let reading = |meter_id: i32, date: &str, value: i64| calc::Reading {
             meter_id,
             date: d(date),
             value,
+            estimated: false,
         };
         let mut settings = Settings::defaults();
         settings.hinweis = "Zur Information: Der Gasanbieter wurde gewechselt.".into();
@@ -699,7 +738,9 @@ pub mod sample {
                 letter_date: d("2026-07-10"),
                 unit_ids: vec![1, 2],
                 settings,
+                vacancy_direct: BTreeMap::new(),
             },
+            tenancies: Vec::new(),
             contracts: vec![
                 contract(1, 1, "2019-01-01", None, 15_000),
                 contract(2, 2, "2025-08-01", None, 25_000),

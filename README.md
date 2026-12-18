@@ -18,14 +18,15 @@ Wie in der bisherigen Tabelle:
 
 - Kosten zählen tagesgenau mit dem Teil ihres Leistungszeitraums, der in den Abrechnungszeitraum fällt (Leistungsprinzip). Die Summe einer Position wird erst am Ende auf Cent gerundet.
 - **Wohnfläche** und **Wohneinheiten**: Kosten × Anteil am Schlüssel × Tage der Mietzeit ÷ Tage des Zeitraums. **Verbrauch**: Kosten × Verbrauch der Einheit ÷ Verbrauch aller Einheiten. **Einzelbetrag**: wie eingetragen.
-- Stände genau am Anfang oder Ende eines Abschnitts werden aus den Ablesungen davor und danach geschätzt und auf ganze Einheiten gerundet; bis zu 7 Tage daneben gilt der abgelesene Wert (mit Hinweis).
-- Mieterwechsel teilen eine Einheit in Abschnitte nach den Mietverhältnissen aus [rent-check](https://github.com/TimSchirrmacher/rent-check). Leerstand trägt der Vermieter.
+- Eine Rechnung beim Beleg (`1699,13*85/365`) zählt genau, nicht erst auf Cent gerundet, wie die Formel in der Tabelle.
+- Stände genau am Anfang oder Ende eines Abschnitts werden aus den Ablesungen davor und danach geschätzt und auf ganze Einheiten gerundet; bis zu 7 Tage daneben gilt der abgelesene Wert (mit Hinweis). Abgelesene Stände gehen vor den Schätzungen der Zählerverwaltung; deren Schätzung zu einem Stichtag gilt nur, wenn davor oder danach keine Ablesung liegt.
+- Mieterwechsel teilen eine Einheit in Abschnitte nach den Mietverhältnissen aus [rent-check](https://github.com/TimSchirrmacher/rent-check). Die kennt Mietzeiten nur monatsweise und erst ab Beginn der Kontrolle; unter **Mietzeiten in dieser Abrechnung** lässt sich ein Ein- oder Auszug auf den Tag festlegen oder ein Mietverhältnis nur für diese Abrechnung anlegen (etwa eines, das vor dem Kauf endete). Leerstand trägt der Vermieter, auch Einzelbeträge wie seinen Anteil an den Heizkosten.
 - Vorauszahlungen aus den Sollmieten der Eingangskontrolle, je Monat der Mietzeit (`2 × 200,00 € + 10 × 230,00 €`); je Mieter lässt sich eine abweichende Summe eintragen.
 - Ergebnis = Vorauszahlungen − Kosten. Nachzahlung oder Guthaben mit dem Text aus den Einstellungen.
 - **Neue Vorauszahlung** (§ 560 Abs. 4 BGB): Vorschlag ab einer Nachzahlung über der Schwelle (Standard 120 €): bisherige Vorauszahlung plus Nachzahlung je Monat, abgerundet auf volle 5 €. Je Mieter: Vorschlag, eigener Betrag oder keine Anpassung; gilt ab dem Monat nach dem Schreiben oder einem gewählten Monat. Mit „eintragen“ steht sie beim Erzeugen als Sollmiete in der Eingangskontrolle (Anlass `prepayment`, mit Vermerk), auch in späteren Sollmieten mit der alten Vorauszahlung.
 - Frist nach § 556 Abs. 3 BGB: zwölf Monate nach Ende des Zeitraums, auf der Übersicht markiert.
 
-Alles mit Tests gegen die Zahlen der Abrechnung 2025/2026 aus der Tabelle.
+Alles mit Tests gegen die Zahlen der Abrechnungen 2024/2025 und 2025/2026 aus der Tabelle.
 
 ## Dateien
 
@@ -41,7 +42,38 @@ Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Contain
 
 ## Export und Import
 
-CSV (Excel) oder JSON: Belege (`position;von;bis;betrag;rechnung;notiz;umsatz`, gleiche Belege werden übersprungen), Ablesungen (`einheit;zaehlerart;zaehler;nummer;datum;stand`, unbekannte Zähler werden angelegt), Ergebnis je Mieter und alle Anteile je Mieter und Position. Ein Import speichert nur, wenn keine Zeile einen Fehler hat.
+**Ganze Abrechnung** (Übersicht, „Abrechnung importieren“; Export auf der Seite der Abrechnung): eine JSON-Datei mit Kostenpositionen und ihren Summen, Belegen, Zählern mit abgelesenen Ständen, Zeitraum, Datum, Texten der Einstellungen und den Mietzeiten mit Empfänger, Anrede, Vorauszahlungen, Einzelbeträgen und dem erwarteten Ergebnis. Vorhandene Positionen, Belege und Stände werden übernommen statt doppelt angelegt. Mietzeiten werden den Mietverhältnissen der Eingangskontrolle zugeordnet (gleiche Einheit, überlappend, gleicher Name); weicht die Zeit ab, gilt sie für diese Abrechnung, ohne Gegenstück entsteht ein Mietverhältnis nur für diese Abrechnung. Zähler gehen in die Zählerverwaltung (Rolle `meters_writer`), sonst in die eigenen. Danach vergleicht der Import jede Summe und jedes Ergebnis mit der Datei und listet Abweichungen; mit einem Fehler speichert er nichts. Format:
+
+```json
+{"art": "nebenkostenabrechnung", "version": 1, "objekt": "Musterstr. 1",
+ "von": "2025-06-01", "bis": "2026-05-31", "datum": "2026-07-10",
+ "einheiten": ["Wohnung 1"],
+ "einstellungen": {"schwelle": "120", "text_guthaben": "…"},
+ "positionen": [{"name": "Wasser", "schluessel": "consumption", "zaehlerart": "Wasser",
+                 "kostenart": 2, "summe": "702,64"}],
+ "belege": [{"position": "Wasser", "von": "2025-06-01", "bis": "2026-05-31",
+             "betrag": "702,64", "rechnung": "(237*2,11+156,6)*1,07"}],
+ "zaehler": [{"einheit": "Wohnung 1", "zaehlerart": "Wasser", "zaehler": "Bad",
+              "staende": [{"datum": "2025-06-14", "stand": "3573"}]}],
+ "mietverhaeltnisse": [{"einheit": "Wohnung 1", "mieter": "Erika Muster", "von": "2025-06-01",
+                        "bis": "2026-05-31", "empfaenger": "Erika Muster\nMusterstr. 1\n12345 Musterstadt",
+                        "anrede": "Hallo Frau Muster,", "vorauszahlungen": "12*200",
+                        "einzelbetraege": {"Heizungskosten": "438,36"},
+                        "erwartet": {"kosten": "2245,37", "vorauszahlungen": "2400,00",
+                                     "ergebnis": "154,63"}},
+                       {"einheit": "Wohnung 2", "mieter": "Leerstand", "leerstand": true,
+                        "von": "2025-06-01", "bis": "2025-07-31",
+                        "einzelbetraege": {"Heizungskosten": "41,29"}}]}
+```
+
+`werkzeuge/excel-abrechnung.py` macht eine solche Datei aus der bisherigen Excel-Tabelle (Blätter Objekt, Ausgaben, Wasserzählerstände, Individuell, Seriendruck), mit Rechnungen statt gerundeter Beträge und nur den abgelesenen Ständen:
+
+```
+python3 werkzeuge/excel-abrechnung.py "Seriendruck Betriebskosten.xlsm" abrechnung.json \
+    --datum 2026-07-10 --einheit "WE1 - EG=Wohnung 1 EG" --einheit "WE2 - OG=Wohnung 2 OG"
+```
+
+**Einzelne Listen**, CSV (Excel) oder JSON: Belege (`position;von;bis;betrag;rechnung;notiz;umsatz`, gleiche Belege werden übersprungen), Ablesungen (`einheit;zaehlerart;zaehler;nummer;datum;stand`, unbekannte Zähler werden angelegt), Ergebnis je Mieter und alle Anteile je Mieter und Position. Ein Import speichert nur, wenn keine Zeile einen Fehler hat.
 
 ## Vorlagen
 
@@ -70,7 +102,7 @@ Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
 
 ## Datenbank
 
-Schema `operating_costs`, siehe [migrations/](migrations): Kostenpositionen, Belege, ignorierte Umsätze, Zähler, Ablesungen, Abrechnungen und Schreiben (Eingaben und Daten beim Erzeugen). Gelesen wird über die Rollen `properties_reader` (Objekte, Einheiten, Flächen), `rent_check_reader` (Mietverhältnisse, Sollmieten), `rules_reader` (Kategorien), `bank_reader` und `categorization_reader` (Umsätze), `rent_letters_reader` (Absender, frühere Empfänger). Neue Vorauszahlungen schreibt der Service über `rent_check_amounts_writer`. Alle Rollen richtet db-init in immobilien-stack ein; fehlt eine, erklärt die Seite, was nicht lesbar ist.
+Schema `operating_costs`, siehe [migrations/](migrations): Kostenpositionen, Belege, ignorierte Umsätze, Zähler, Ablesungen, Abrechnungen mit eigenen Mietzeiten und Einzelbeträgen des Leerstands, Schreiben (Eingaben und Daten beim Erzeugen). Gelesen wird über die Rollen `properties_reader` (Objekte, Einheiten, Flächen), `rent_check_reader` (Mietverhältnisse, Sollmieten), `rules_reader` (Kategorien), `bank_reader` und `categorization_reader` (Umsätze), `rent_letters_reader` (Absender, frühere Empfänger). Neue Vorauszahlungen schreibt der Service über `rent_check_amounts_writer`, Zähler und Stände aus dem Import einer Abrechnung über `meters_writer` (gelesen über `meters_reader`). Alle Rollen richtet db-init in immobilien-stack ein; fehlt eine, erklärt die Seite, was nicht lesbar ist.
 
 ## Konfiguration
 

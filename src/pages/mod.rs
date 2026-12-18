@@ -1,6 +1,7 @@
 //! Seiten unter /nebenkosten/: Übersicht, Einrichtung eines Objekts (Kostenpositionen und
 //! Zähler), Ablesungen, Belege, Abrechnungen, Schreiben und Vorlagen.
 
+mod bundle;
 mod costs;
 mod letters;
 mod overview;
@@ -107,6 +108,19 @@ pub fn router() -> Router<Shared> {
         .route(
             "/nebenkosten/abrechnungen/neu",
             get(statements::new_form).post(statements::create),
+        )
+        .route(
+            "/nebenkosten/objekte/{id}/abrechnung-import",
+            post(bundle::import).layer(upload()),
+        )
+        .route("/nebenkosten/abrechnungen/{id}/datei", get(bundle::export))
+        .route(
+            "/nebenkosten/abrechnungen/{id}/mietzeiten",
+            post(statements::save_tenancy),
+        )
+        .route(
+            "/nebenkosten/mietzeiten/{id}/loeschen",
+            post(statements::delete_tenancy),
         )
         .route("/nebenkosten/abrechnungen/{id}", get(statements::page))
         .route(
