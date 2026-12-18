@@ -125,6 +125,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.7.0 (2026-12-18)
+
+- Kategorien zuordnen: Umsatz-Kategorien mit mehreren Kostenpositionen verknüpfen und umgekehrt; Belegvorschläge aus allen zugeordneten Kategorien
+
 ### 0.6.2 (2026-12-18)
 
 - Schreiben: Texte mit schmalem Leerzeichen (z. B. aus Word), geschütztem Leerzeichen, unsichtbaren Zeichen oder Minuszeichen brechen das PDF nicht mehr ab
