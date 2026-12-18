@@ -125,6 +125,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.9.0 (2026-12-18)
+
+- Abrechnungsart je Kostenposition (monatlich bis jährlich) für den Leistungszeitraum übernommener Umsätze, Ketten je Empfänger und Betrag, „Zeiträume neu bestimmen“
+
 ### 0.8.0 (2026-12-18)
 
 - Belege aus Umsätzen: Leistungszeitraum nach Buchungsdatum, „Alle übernehmen“, Belege-Seite bleibt im angezeigten Zeitraum
