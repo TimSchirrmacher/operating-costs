@@ -124,6 +124,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.6.1 (2026-12-18)
+
+- Import einer Abrechnung übernimmt nur Eingaben; kein Abgleich mit erwarteten Ergebnissen mehr (Felder summe und erwartet entfallen)
+
 ### 0.6.0 (2026-12-18)
 
 - Ganze Abrechnung importieren und exportieren (JSON), etwa aus der bisherigen Excel-Tabelle mit werkzeuge/excel-abrechnung.py; Vergleich mit dem erwarteten Ergebnis
