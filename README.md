@@ -126,6 +126,12 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.6.0 (2026-12-18)
+
+- Ganze Abrechnung importieren und exportieren (JSON), etwa aus der bisherigen Excel-Tabelle mit werkzeuge/excel-abrechnung.py; Vergleich mit dem erwarteten Ergebnis
+- Mietzeiten je Abrechnung (tagesgenau oder nur für diese Abrechnung), Einzelbeträge für Leerstand
+- Rechnungen bei Belegen zählen genau, abgelesene Stände gehen vor Schätzungen der Zählerverwaltung
+
 ### 0.5.0 (2026-12-17)
 
 - Teile aufgeteilter Umsätze als einzelne Belege; Menü: Zählerablesung und Belege
