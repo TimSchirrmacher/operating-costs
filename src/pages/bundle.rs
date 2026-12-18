@@ -23,6 +23,7 @@ use crate::{
     format::parse_amount,
     formula,
     model::{self, ContractRow, MeterRow, PositionRow, Property, Statement, UnitRow},
+    period::Billing,
     statement::View,
     store::slug,
     web::{AppError, PageResult, Shared},
@@ -506,11 +507,13 @@ async fn import_positions(
         };
         let sort = position.reihenfolge.unwrap_or(100);
         let kind = if key == Key::Consumption { kind } else { "" };
+        let billing = Billing::parse(&position.abrechnung).unwrap_or(Billing::Yearly);
         let id: i32 = db
             .query_one(
                 "INSERT INTO operating_costs.positions
-                     (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                     (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note,
+                      billing)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
                 &[
                     &property_id,
                     &name,
@@ -520,6 +523,7 @@ async fn import_positions(
                     &cost_type,
                     &sort,
                     &position.notiz.trim(),
+                    &billing.code(),
                 ],
             )
             .await?
@@ -534,6 +538,7 @@ async fn import_positions(
             category_ids: Vec::new(),
             sort,
             note: position.notiz.trim().to_owned(),
+            billing,
         });
         created += 1;
     }

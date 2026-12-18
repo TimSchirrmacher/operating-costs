@@ -103,6 +103,9 @@ pub struct Position {
     pub reihenfolge: Option<i32>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notiz: String,
+    /// Abrechnungsart: "monthly", "quarterly", "half_yearly" oder "yearly" (Standard)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub abrechnung: String,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -275,6 +278,7 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             kostenart: p.cost_type,
             reihenfolge: Some(p.sort),
             notiz: p.note.clone(),
+            abrechnung: p.billing.code().into(),
         })
         .collect();
     let belege = view

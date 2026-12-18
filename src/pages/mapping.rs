@@ -259,6 +259,7 @@ mod tests {
             category_ids,
             sort: 100,
             note: String::new(),
+            billing: crate::period::Billing::Yearly,
         }
     }
 

@@ -13,6 +13,7 @@ use crate::{
     calc::Key,
     format::decimal,
     model::{self, COST_TYPES, Category, MeterRow, PositionRow, Property, UnitRow},
+    period::Billing,
     web::{AppError, PageResult, Shared, render},
 };
 
@@ -28,6 +29,7 @@ pub struct PositionForm {
     pub kostenart: String,
     pub reihenfolge: String,
     pub notiz: String,
+    pub abrechnung: String,
 }
 
 struct ValidPosition {
@@ -38,6 +40,7 @@ struct ValidPosition {
     cost_type: Option<i16>,
     sort: i32,
     note: String,
+    billing: Billing,
 }
 
 impl PositionForm {
@@ -53,6 +56,7 @@ impl PositionForm {
                 .unwrap_or_default(),
             reihenfolge: position.sort.to_string(),
             notiz: position.note.clone(),
+            abrechnung: position.billing.code().into(),
         }
     }
 
@@ -61,6 +65,7 @@ impl PositionForm {
             schluessel: "area".into(),
             mengeneinheit: "m³".into(),
             reihenfolge: "100".into(),
+            abrechnung: Billing::Yearly.code().into(),
             ..Self::default()
         }
     }
@@ -96,6 +101,10 @@ impl PositionForm {
                 100
             }),
         };
+        let billing = Billing::parse(&self.abrechnung);
+        if billing.is_none() {
+            errors.push("Bitte die Abrechnungsart wählen.".into());
+        }
         let meter_unit = match self.mengeneinheit.trim() {
             "" => "m³".to_owned(),
             text => text.to_owned(),
@@ -115,6 +124,7 @@ impl PositionForm {
             cost_type,
             sort,
             note: self.notiz.trim().to_owned(),
+            billing: billing.unwrap_or(Billing::Yearly),
         })
     }
 }
@@ -208,6 +218,7 @@ pub struct PositionView {
     pub name: String,
     pub key: String,
     pub cost_type: String,
+    pub billing: &'static str,
     pub categories: Vec<String>,
     pub sort: i32,
     pub note: String,
@@ -242,6 +253,16 @@ fn key_choices() -> Vec<Choice> {
         .map(|key| Choice {
             value: key.code().into(),
             label: key.label().into(),
+        })
+        .collect()
+}
+
+fn billing_choices() -> Vec<Choice> {
+    Billing::ALL
+        .iter()
+        .map(|billing| Choice {
+            value: billing.code().into(),
+            label: billing.label().into(),
         })
         .collect()
 }
@@ -282,6 +303,7 @@ struct PropertyPage {
     meters: Vec<MeterView>,
     keys: Vec<Choice>,
     cost_types: Vec<Choice>,
+    billings: Vec<Choice>,
     no_categories: bool,
     can_suggest: bool,
     kinds: Vec<String>,
@@ -352,6 +374,7 @@ async fn property_page(
                     key => key.label().into(),
                 },
                 cost_type: p.cost_type_label(),
+                billing: p.billing.label(),
                 categories: category_labels(categories.as_deref(), &p.category_ids),
                 sort: p.sort,
                 note: p.note.clone(),
@@ -388,6 +411,7 @@ async fn property_page(
             .collect(),
         keys: key_choices(),
         cost_types: cost_type_choices(),
+        billings: billing_choices(),
         no_categories: categories.is_none(),
         can_suggest: positions.is_empty()
             && categories
@@ -446,8 +470,8 @@ pub async fn create_position(
     let result = db
         .execute(
             "INSERT INTO operating_costs.positions
-                 (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note, billing)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             &[
                 &property_id,
                 &valid.name,
@@ -457,6 +481,7 @@ pub async fn create_position(
                 &valid.cost_type,
                 &valid.sort,
                 &valid.note,
+                &valid.billing.code(),
             ],
         )
         .await;
@@ -548,6 +573,7 @@ struct PositionPage {
     position: PositionForm,
     keys: Vec<Choice>,
     cost_types: Vec<Choice>,
+    billings: Vec<Choice>,
     /// Verknüpfte Kategorien, zugeordnet unter „Kategorien zuordnen“
     categories: Vec<String>,
     kinds: Vec<String>,
@@ -585,6 +611,7 @@ async fn position_view(
         position: form.unwrap_or_else(|| PositionForm::from_row(&position)),
         keys: key_choices(),
         cost_types: cost_type_choices(),
+        billings: billing_choices(),
         categories: category_labels(categories.as_deref(), &position.category_ids),
         kinds,
         property,
@@ -610,7 +637,7 @@ pub async fn save_position(
     let result = db
         .execute(
             "UPDATE operating_costs.positions SET name = $2, key = $3, meter_kind = $4,
-                 meter_unit = $5, cost_type = $6, sort = $7, note = $8
+                 meter_unit = $5, cost_type = $6, sort = $7, note = $8, billing = $9
              WHERE id = $1",
             &[
                 &id,
@@ -621,6 +648,7 @@ pub async fn save_position(
                 &valid.cost_type,
                 &valid.sort,
                 &valid.note,
+                &valid.billing.code(),
             ],
         )
         .await;

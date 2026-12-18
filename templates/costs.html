@@ -48,7 +48,17 @@
 </div>
 
 <div class="panel">
-  <h2>Belege</h2>
+  <div class="toolbar">
+    <h2>Belege</h2>
+    {% if from_transactions %}
+    <form class="actions" method="post" action="/nebenkosten/objekte/{{ property.id }}/kosten/zeitraeume">
+      <input type="hidden" name="anzeige_von" value="{{ from }}">
+      <input type="hidden" name="anzeige_bis" value="{{ to }}">
+      <input type="hidden" name="position" value="{{ position }}">
+      <button type="submit" class="secondary">Zeiträume neu bestimmen</button><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Setzt den Leistungszeitraum aller Belege aus Umsätzen{% if !position.is_empty() %} dieser Position{% endif %} neu, als würden sie in der Reihenfolge ihrer Buchung übernommen: nach der Abrechnungsart der Position, je Art (Empfänger, ähnlicher Betrag) aneinandergereiht. Auch von Hand geänderte Zeiträume solcher Belege werden überschrieben; Belege ohne Umsatz bleiben.</span></span>
+    </form>
+    {% endif %}
+  </div>
   {% if costs.is_empty() %}
   <p class="hint">Keine Belege im Zeitraum.</p>
   {% else %}

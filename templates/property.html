@@ -25,13 +25,14 @@
   {% else %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Position</th><th>Umlageschlüssel</th><th>Kostenart (§ 2 BetrKV)</th><th>Kategorien</th><th class="num">Belege</th><th class="num">Reihenfolge</th></tr></thead>
+    <thead><tr><th>Position</th><th>Umlageschlüssel</th><th>Kostenart (§ 2 BetrKV)</th><th>Abrechnung</th><th>Kategorien</th><th class="num">Belege</th><th class="num">Reihenfolge</th></tr></thead>
     <tbody>
     {% for p in positions %}
       <tr>
         <td><a href="/nebenkosten/positionen/{{ p.id }}">{{ p.name }}</a>{% if !p.note.is_empty() %}<div class="small muted">{{ p.note }}</div>{% endif %}</td>
         <td>{{ p.key }}</td>
         <td>{{ p.cost_type }}</td>
+        <td>{{ p.billing }}</td>
         <td>{% if p.categories.is_empty() %}<a class="chip none" href="/nebenkosten/objekte/{{ property.id }}/kategorien">keine</a>{% else %}{% for c in p.categories %}<span class="chip">{{ c }}</span> {% endfor %}{% endif %}</td>
         <td class="num">{{ p.costs }}</td>
         <td class="num">{{ p.sort }}</td>

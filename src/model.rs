@@ -10,6 +10,7 @@ use tokio_postgres::{GenericClient, Row, error::SqlState};
 use crate::{
     calc::{self, Key},
     date::Date,
+    period::Billing,
     web::AppError,
 };
 
@@ -442,6 +443,8 @@ pub struct PositionRow {
     pub category_ids: Vec<i32>,
     pub sort: i32,
     pub note: String,
+    /// Abrechnungsart: für welchen Zeitraum eine Zahlung gilt
+    pub billing: Billing,
 }
 
 impl PositionRow {
@@ -499,7 +502,7 @@ pub async fn positions(
                     coalesce((SELECT array_agg(pc.category_id ORDER BY pc.category_id)
                               FROM operating_costs.position_categories pc
                               WHERE pc.position_id = p.id), '{}'),
-                    p.sort, p.note
+                    p.sort, p.note, p.billing
              FROM operating_costs.positions p WHERE p.property_id = $1 ORDER BY p.sort, p.name",
             &[&property_id],
         )
@@ -516,6 +519,7 @@ pub async fn positions(
             category_ids: row.get(6),
             sort: row.get(7),
             note: row.get(8),
+            billing: Billing::parse(row.get(9)).unwrap_or(Billing::Yearly),
         })
         .collect())
 }
@@ -994,6 +998,30 @@ pub async fn transactions(
             .map(transaction_from)
             .collect::<Result<Vec<_>, _>>()?,
     ))
+}
+
+/// Buchungstag und Empfänger je Umsatz, `None` ohne Leserecht
+pub async fn bookings(
+    db: &impl GenericClient,
+    ids: &[i64],
+) -> Result<Option<BTreeMap<i64, (Date, String)>>, AppError> {
+    let rows = match db
+        .query(
+            "SELECT id, to_char(booking_date, 'YYYY-MM-DD'), coalesce(counterparty_name, '')
+             FROM bank.transactions WHERE id = ANY($1)",
+            &[&ids],
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if is_missing_access(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut bookings = BTreeMap::new();
+    for row in &rows {
+        bookings.insert(row.get(0), (required_date(row, 1)?, row.get(2)));
+    }
+    Ok(Some(bookings))
 }
 
 /// Ein Umsatz oder ein Teil davon über seinen Schlüssel ("123" oder "123-2")

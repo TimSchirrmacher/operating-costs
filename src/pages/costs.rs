@@ -19,6 +19,7 @@ use crate::{
     format::{amount_input, euro},
     formula,
     model::{self, Category, CostRow, PositionRow, Property, Transaction},
+    period,
     web::{AppError, PageResult, Shared, render},
 };
 
@@ -87,6 +88,8 @@ struct ListPage {
     summaries: Vec<Summary>,
     total: String,
     costs: Vec<CostView>,
+    /// Belege aus Umsätzen, deren Zeitraum sich neu bestimmen lässt
+    from_transactions: bool,
     show_ignored: bool,
     suggestions: Option<Vec<Suggestion>>,
     suggestion_hint: String,
@@ -219,6 +222,10 @@ pub async fn page(
         })
         .collect();
 
+    let from_transactions = all_costs
+        .iter()
+        .any(|c| c.transaction_id.is_some() && selected.is_none_or(|id| c.position_id == id));
+
     // Vorschläge aus den Umsätzen der Kategorien, die einer Position zugeordnet sind
     let show_ignored = query.ignoriert == "ja";
     let categories = model::all_categories(&**db).await?;
@@ -304,6 +311,7 @@ pub async fn page(
         summaries,
         total: euro(total),
         costs,
+        from_transactions,
         show_ignored,
         suggestions,
         suggestion_hint,
@@ -362,9 +370,8 @@ impl CostForm {
         }
     }
 
-    /// Betrag, Notiz und Leistungszeitraum aus einem Umsatz. Der Zeitraum enthält das
-    /// Buchungsdatum, siehe [`booking_period`].
-    fn take_transaction(&mut self, t: &Transaction, costs: &[CostRow]) {
+    /// Betrag, Notiz und Leistungszeitraum aus einem Umsatz, siehe [`period::for_payment`]
+    fn take_transaction(&mut self, t: &Transaction, positions: &[PositionRow], known: &Known) {
         self.umsatz = t.key();
         self.betrag = amount_input(-t.amount);
         self.notiz = [t.counterparty.trim(), t.description.trim()]
@@ -375,11 +382,8 @@ impl CostForm {
             .chars()
             .take(200)
             .collect();
-        if let Ok(position_id) = self.position.parse::<i32>() {
-            let (from, to) = booking_period(
-                costs.iter().filter(|c| c.position_id == position_id),
-                t.date,
-            );
+        if let Some(position) = positions.iter().find(|p| p.id.to_string() == self.position) {
+            let (from, to) = known.period(position, t);
             self.von = from.iso();
             self.bis = to.iso();
         }
@@ -514,55 +518,57 @@ async fn cost_page(
     })
 }
 
-/// Leistungszeitraum, der auf den letzten Beleg der Position folgt: gleich lang, bei ganzen
-/// Monaten wieder ganze Monate
-fn next_period(last: &CostRow) -> (Date, Date) {
-    let from = last.to.add_days(1);
-    let whole_months = last.from.day == 1 && last.to == last.to.last_of_month();
-    if whole_months {
-        let months = last.from.months_until(last.to.add_days(1)).max(1);
-        (from, from.add_months(months).add_days(-1))
-    } else {
-        (from, from.add_days(last.from.days_until(last.to)))
-    }
+/// Vorhandene Belege des Objekts mit Buchungstag und Empfänger ihrer Umsätze, um den
+/// Leistungszeitraum weiterer Umsätze zu bestimmen
+struct Known {
+    costs: Vec<CostRow>,
+    bookings: BTreeMap<i64, (Date, String)>,
 }
 
-/// Leistungszeitraum für einen Umsatz: im Takt des Belegs der Position, der der Buchung am
-/// nächsten liegt (gleich lang, bei ganzen Monaten wieder ganze Monate), so verschoben, dass
-/// er das Buchungsdatum enthält. Ohne Beleg das Kalenderjahr der Buchung.
-fn booking_period<'a>(costs: impl Iterator<Item = &'a CostRow>, booked: Date) -> (Date, Date) {
-    let distance = |c: &CostRow| {
-        if booked < c.from {
-            booked.days_until(c.from)
-        } else {
-            c.to.days_until(booked).max(0)
-        }
-    };
-    let Some(pattern) = costs.min_by_key(|c| (distance(c), std::cmp::Reverse((c.to, c.id)))) else {
-        return (
-            Date {
-                month: 1,
-                day: 1,
-                ..booked
-            },
-            Date {
-                month: 12,
-                day: 31,
-                ..booked
-            },
-        );
-    };
-    let whole_months = pattern.from.day == 1 && pattern.to == pattern.to.last_of_month();
-    if whole_months {
-        let months = pattern.from.months_until(pattern.to.add_days(1)).max(1);
-        let step = pattern.from.months_until(booked).div_euclid(months);
-        let from = pattern.from.add_months(step * months);
-        (from, from.add_months(months).add_days(-1))
-    } else {
-        let days = pattern.from.days_until(pattern.to) + 1;
-        let step = pattern.from.days_until(booked).div_euclid(days);
-        let from = pattern.from.add_days(step * days);
-        (from, from.add_days(days - 1))
+impl Known {
+    /// `None`, wenn die Umsätze nicht lesbar sind
+    async fn load(db: &impl GenericClient, property_id: i32) -> Result<Option<Self>, AppError> {
+        let costs = model::costs(db, property_id).await?;
+        let ids: Vec<i64> = costs.iter().filter_map(|c| c.transaction_id).collect();
+        Ok(model::bookings(db, &ids)
+            .await?
+            .map(|bookings| Self { costs, bookings }))
+    }
+
+    fn counterparty(&self, cost: &CostRow) -> String {
+        cost.transaction_id
+            .and_then(|id| self.bookings.get(&id))
+            .map(|(_, name)| period::counterparty_key(name))
+            .unwrap_or_default()
+    }
+
+    /// Belege der Position, die `skip` erfüllen, nicht
+    fn of(&self, position_id: i32, skip: impl Fn(&CostRow) -> bool) -> Vec<period::Known> {
+        self.costs
+            .iter()
+            .filter(|c| c.position_id == position_id && !skip(c))
+            .map(|c| period::Known {
+                from: c.from,
+                to: c.to,
+                amount: c.amount,
+                counterparty: self.counterparty(c),
+            })
+            .collect()
+    }
+
+    fn period(&self, position: &PositionRow, t: &Transaction) -> (Date, Date) {
+        period::for_payment(
+            position.billing,
+            &self.of(position.id, |_| false),
+            t.date,
+            -t.amount,
+            &period::counterparty_key(&t.counterparty),
+        )
+    }
+
+    fn add(&mut self, cost: CostRow, t: &Transaction) {
+        self.bookings.insert(t.id, (t.date, t.counterparty.clone()));
+        self.costs.push(cost);
     }
 }
 
@@ -582,7 +588,10 @@ pub async fn new_form(
 ) -> PageResult {
     let db = state.db().await?;
     let positions = model::positions(&**db, property_id).await?;
-    let costs = model::costs(&**db, property_id).await?;
+    let known = Known::load(&**db, property_id).await?.unwrap_or(Known {
+        costs: model::costs(&**db, property_id).await?,
+        bookings: BTreeMap::new(),
+    });
     let mut form = CostForm {
         position: query.position,
         anzeige_von: query.anzeige_von,
@@ -597,14 +606,16 @@ pub async fn new_form(
         {
             form.position = position.id.to_string();
         }
-        form.take_transaction(&t, &costs);
-    } else if let Ok(position_id) = form.position.parse::<i32>()
-        && let Some(last) = costs
+        form.take_transaction(&t, &positions, &known);
+    } else if let Some(position) = positions.iter().find(|p| p.id.to_string() == form.position)
+        && let Some(last) = known
+            .costs
             .iter()
-            .filter(|c| c.position_id == position_id)
+            .filter(|c| c.position_id == position.id)
             .max_by_key(|c| (c.to, c.id))
     {
-        let (from, to) = next_period(last);
+        // von Hand: der Zeitraum nach dem letzten Beleg
+        let (from, to) = position.billing.period_from(last.to.add_days(1));
         form.von = from.iso();
         form.bis = to.iso();
     }
@@ -812,10 +823,12 @@ pub async fn take_all(
             None => return Ok(redirect_with(&back, "Die Umsätze sind nicht lesbar.")),
         }
     };
-    let mut costs = model::costs(&**db, property_id).await?;
+    let Some(mut known) = Known::load(&**db, property_id).await? else {
+        return Ok(redirect_with(&back, "Die Umsätze sind nicht lesbar."));
+    };
     let (mut taken, mut ambiguous, mut failed, mut sum) = (0, 0, 0, 0);
     let tx = db.transaction().await?;
-    // älteste zuerst, damit neue Belege einer Position ohne Beleg den Takt vorgeben
+    // älteste zuerst: jeder Beleg setzt die Kette seiner Art fort
     for t in transactions.iter().rev() {
         let [position] = mapped.get(&t.category_id).map_or(&[][..], Vec::as_slice) else {
             ambiguous += 1;
@@ -825,7 +838,7 @@ pub async fn take_all(
             position: position.id.to_string(),
             ..CostForm::default()
         };
-        form.take_transaction(t, &costs);
+        form.take_transaction(t, &positions, &known);
         let Ok(cost) = form.validate(&positions) else {
             failed += 1;
             continue;
@@ -833,17 +846,20 @@ pub async fn take_all(
         if insert_cost(&*tx, &cost).await? {
             taken += 1;
             sum += cost.amount;
-            costs.push(CostRow {
-                id: 0,
-                position_id: cost.position_id,
-                amount: cost.amount,
-                formula: cost.formula,
-                from: cost.from,
-                to: cost.to,
-                note: cost.note,
-                transaction_id: cost.transaction_id,
-                transaction_part: cost.transaction_part,
-            });
+            known.add(
+                CostRow {
+                    id: 0,
+                    position_id: cost.position_id,
+                    amount: cost.amount,
+                    formula: cost.formula,
+                    from: cost.from,
+                    to: cost.to,
+                    note: cost.note,
+                    transaction_id: cost.transaction_id,
+                    transaction_part: cost.transaction_part,
+                },
+                t,
+            );
         }
     }
     tx.commit().await?;
@@ -859,6 +875,84 @@ pub async fn take_all(
         ));
     }
     Ok(redirect_with(&back, &notice))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct RecomputeForm {
+    pub anzeige_von: String,
+    pub anzeige_bis: String,
+    /// leer für alle Positionen
+    pub position: String,
+}
+
+/// Bestimmt den Leistungszeitraum aller Belege aus Umsätzen neu, als würden sie in der
+/// Reihenfolge ihrer Buchung übernommen. Belege von Hand bleiben, wie sie sind, und geben
+/// den Ketten ihren Anfang.
+pub async fn recompute(
+    State(state): State<Shared>,
+    Path(property_id): Path<i32>,
+    Form(form): Form<RecomputeForm>,
+) -> PageResult {
+    let mut db = state.db().await?;
+    let view = view_period(&**db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
+    let mut back = list_url(property_id, view);
+    if !form.position.is_empty() {
+        back.push_str(&format!("&position={}", form.position));
+    }
+    let positions = model::positions(&**db, property_id).await?;
+    let Some(known) = Known::load(&**db, property_id).await? else {
+        return Ok(redirect_with(&back, "Die Umsätze sind nicht lesbar."));
+    };
+    let selected: Option<i32> = form.position.parse().ok();
+    let mut changes = Vec::new();
+    for position in positions
+        .iter()
+        .filter(|p| selected.is_none_or(|id| p.id == id))
+    {
+        let booked = |c: &CostRow| c.transaction_id.and_then(|id| known.bookings.get(&id));
+        let mut chain = known.of(position.id, |c| booked(c).is_some());
+        let mut pending: Vec<(&CostRow, &(Date, String))> = known
+            .costs
+            .iter()
+            .filter(|c| c.position_id == position.id)
+            .filter_map(|c| Some((c, booked(c)?)))
+            .collect();
+        pending.sort_by_key(|(c, (date, _))| (*date, c.id));
+        for (cost, (date, name)) in pending {
+            let counterparty = period::counterparty_key(name);
+            let (from, to) =
+                period::for_payment(position.billing, &chain, *date, cost.amount, &counterparty);
+            chain.push(period::Known {
+                from,
+                to,
+                amount: cost.amount,
+                counterparty,
+            });
+            if (from, to) != (cost.from, cost.to) {
+                changes.push((cost.id, from, to));
+            }
+        }
+    }
+    let tx = db.transaction().await?;
+    for (id, from, to) in &changes {
+        tx.execute(
+            "UPDATE operating_costs.costs SET service_from = $2::text::date,
+                 service_to = $3::text::date
+             WHERE id = $1",
+            &[id, &from.iso(), &to.iso()],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(redirect_with(
+        &back,
+        &if changes.is_empty() {
+            "Alle Leistungszeiträume stimmen schon.".to_owned()
+        } else {
+            format!("{} Leistungszeiträume neu bestimmt.", changes.len())
+        },
+    ))
 }
 
 // Umsätze ignorieren
@@ -1041,81 +1135,4 @@ pub async fn import(
         ));
     }
     outcome.render("nebenkosten", "Belege importieren", &back)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn d(text: &str) -> Date {
-        Date::parse(text).unwrap()
-    }
-
-    fn cost(from: &str, to: &str) -> CostRow {
-        CostRow {
-            id: 1,
-            position_id: 1,
-            amount: 100,
-            formula: String::new(),
-            from: d(from),
-            to: d(to),
-            note: String::new(),
-            transaction_id: None,
-            transaction_part: 0,
-        }
-    }
-
-    #[test]
-    fn proposes_the_next_period() {
-        assert_eq!(
-            next_period(&cost("2025-01-01", "2025-12-31")),
-            (d("2026-01-01"), d("2026-12-31"))
-        );
-        assert_eq!(
-            next_period(&cost("2025-10-01", "2025-12-31")),
-            (d("2026-01-01"), d("2026-03-31"))
-        );
-        assert_eq!(
-            next_period(&cost("2025-06-15", "2026-06-14")),
-            (d("2026-06-15"), d("2027-06-14"))
-        );
-    }
-
-    #[test]
-    fn puts_a_booking_into_the_period_of_the_nearest_receipt() {
-        let year = [cost("2025-06-01", "2026-05-31")];
-        // gleiches Abrechnungsjahr, nicht das folgende
-        assert_eq!(
-            booking_period(year.iter(), d("2025-08-15")),
-            (d("2025-06-01"), d("2026-05-31"))
-        );
-        assert_eq!(
-            booking_period(year.iter(), d("2026-07-01")),
-            (d("2026-06-01"), d("2027-05-31"))
-        );
-        assert_eq!(
-            booking_period(year.iter(), d("2025-05-31")),
-            (d("2024-06-01"), d("2025-05-31"))
-        );
-        // monatliche Abschläge: der Monat der Buchung, auch mit einem jährlichen Beleg davor
-        let months = [
-            cost("2024-01-01", "2024-12-31"),
-            cost("2025-05-01", "2025-05-31"),
-        ];
-        assert_eq!(
-            booking_period(months.iter(), d("2025-09-30")),
-            (d("2025-09-01"), d("2025-09-30"))
-        );
-        // nach Tagen
-        let days = [cost("2025-06-15", "2026-06-14")];
-        assert_eq!(
-            booking_period(days.iter(), d("2026-06-15")),
-            (d("2026-06-15"), d("2027-06-14"))
-        );
-        // ohne Beleg das Kalenderjahr
-        assert_eq!(
-            booking_period([].iter(), d("2026-03-04")),
-            (d("2026-01-01"), d("2026-12-31"))
-        );
-    }
 }

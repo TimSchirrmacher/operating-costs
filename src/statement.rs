@@ -635,6 +635,7 @@ pub mod sample {
             category_ids: Vec::new(),
             sort: id,
             note: String::new(),
+            billing: crate::period::Billing::Yearly,
         }
     }
 

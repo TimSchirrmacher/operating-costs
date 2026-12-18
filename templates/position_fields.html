@@ -13,6 +13,11 @@
       {% for t in cost_types %}<option value="{{ t.value }}"{% if t.value == position.kostenart %} selected{% endif %}>{{ t.label }}</option>{% endfor %}
     </select>
   </label>
+  <label><span>Abrechnung<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Für welchen Zeitraum eine Zahlung gilt, z. B. monatlich für Abschläge, vierteljährlich für Grundbesitzabgaben, jährlich für Versicherungen. Ein übernommener Umsatz setzt die Belege seiner Art fort (gleicher Empfänger, ähnlicher Betrag), so behalten zwei Versicherungen ihre eigenen Versicherungsjahre; ohne Vorgänger zählt der Monat, das Quartal oder Halbjahr der Buchung, jährlich zwölf Monate ab dem Buchungsmonat.</span></span></span>
+    <select name="abrechnung">
+      {% for b in billings %}<option value="{{ b.value }}"{% if b.value == position.abrechnung %} selected{% endif %}>{{ b.label }}</option>{% endfor %}
+    </select>
+  </label>
   <label>Reihenfolge im Schreiben <input name="reihenfolge" value="{{ position.reihenfolge }}" inputmode="numeric" maxlength="6"></label>
   <label class="wide">Notiz <input name="notiz" value="{{ position.notiz }}" maxlength="500"></label>
 </div>

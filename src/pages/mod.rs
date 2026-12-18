@@ -97,6 +97,10 @@ pub fn router() -> Router<Shared> {
             post(costs::take_all),
         )
         .route(
+            "/nebenkosten/objekte/{id}/kosten/zeitraeume",
+            post(costs::recompute),
+        )
+        .route(
             "/nebenkosten/objekte/{id}/kosten/export",
             get(costs::export),
         )
