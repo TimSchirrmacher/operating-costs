@@ -16,11 +16,11 @@ use tokio_postgres::GenericClient;
 
 use super::{BASE, optional_date, parse_date, statements::sync_letters};
 use crate::{
-    bundle::{self, Bundle, Text, same, share_a_name},
-    calc::{Key, Part},
+    bundle::{self, Bundle, same, share_a_name},
+    calc::Key,
     date::Date,
     exchange::{Outcome, counts, upload},
-    format::{euro, parse_amount},
+    format::parse_amount,
     formula,
     model::{self, ContractRow, MeterRow, PositionRow, Property, Statement, UnitRow},
     statement::View,
@@ -399,8 +399,14 @@ async fn run(
                 .map_or("", |u| u.name.as_str())
         ));
     }
+    // Hinweise der Rechnung, etwa fehlende Stände oder sich überschneidende Mietzeiten
     let view = View::load(db, id).await?;
-    compare(&view, bundle, &keys, &sections, &mut errors.0.summary);
+    for error in &view.outcome.errors {
+        errors
+            .0
+            .summary
+            .push(format!("Hinweis der Abrechnung: {error}"));
+    }
     Ok(Some(id))
 }
 
@@ -983,114 +989,6 @@ async fn fill_letters(
         .await?;
     }
     Ok(())
-}
-
-/// Vergleicht das Ergebnis mit dem in der Datei und schreibt es in die Zusammenfassung
-fn compare(
-    view: &View,
-    bundle: &Bundle,
-    keys: &[(usize, i32)],
-    sections: &[(usize, i32, Date, Date)],
-    summary: &mut Vec<String>,
-) {
-    let outcome = &view.outcome;
-    let mut checked = 0;
-    let mut differences = Vec::new();
-    let amount = |text: &Text| formula::evaluate(text.as_str()).ok().flatten();
-    for position in &bundle.positionen {
-        let (Some(expected), Some(found)) = (
-            amount(&position.summe),
-            view.positions
-                .iter()
-                .find(|p| same(&p.name, &position.name))
-                .and_then(|p| outcome.total(p.id)),
-        ) else {
-            continue;
-        };
-        checked += 1;
-        if found.billed() != expected {
-            differences.push(format!(
-                "{}: Kosten im Zeitraum {} statt {}",
-                position.name.trim(),
-                euro(found.billed()),
-                euro(expected)
-            ));
-        }
-    }
-    for p in view
-        .positions
-        .iter()
-        .filter(|p| !bundle.positionen.iter().any(|b| same(&b.name, &p.name)))
-    {
-        if let Some(total) = outcome.total(p.id).filter(|t| t.billed() != 0) {
-            differences.push(format!(
-                "{}: nicht in der Datei, aber mit {} in dieser Abrechnung",
-                p.name,
-                euro(total.billed())
-            ));
-        }
-    }
-    for &(index, unit_id, start, _) in sections {
-        let tenancy = &bundle.mietverhaeltnisse[index];
-        let Some(expected) = &tenancy.erwartet else {
-            continue;
-        };
-        let part: Option<&Part> = if tenancy.leerstand {
-            outcome
-                .parts
-                .iter()
-                .find(|p| p.contract_id.is_none() && p.unit_id == unit_id && p.from == start)
-        } else {
-            keys.iter()
-                .find(|(i, _)| *i == index)
-                .and_then(|(_, key)| outcome.part(*key))
-        };
-        let who = format!(
-            "{} ({}, ab {start})",
-            tenancy.mieter.trim(),
-            view.unit_name(unit_id)
-        );
-        let Some(part) = part else {
-            differences.push(format!("{who}: kein Abschnitt in der Abrechnung"));
-            continue;
-        };
-        let mut wrong = Vec::new();
-        let mut check = |label: &str, text: &Text, found: i64| {
-            if let Some(value) = amount(text) {
-                checked += 1;
-                if value != found {
-                    wrong.push(format!("{label} {} statt {}", euro(found), euro(value)));
-                }
-            }
-        };
-        check("Kosten", &expected.kosten, part.cost);
-        if part.contract_id.is_some() {
-            check(
-                "Vorauszahlungen",
-                &expected.vorauszahlungen,
-                part.prepayments.total,
-            );
-            check("Ergebnis", &expected.ergebnis, part.balance);
-        }
-        if !wrong.is_empty() {
-            differences.push(format!("{who}: {}", wrong.join(", ")));
-        }
-    }
-    for error in &outcome.errors {
-        summary.push(format!("Hinweis der Abrechnung: {error}"));
-    }
-    if checked > 0 && differences.is_empty() {
-        summary.push(format!(
-            "Ergebnis geprüft: alle {checked} Werte aus der Datei (Kosten je Position und je \
-             Mieter, Vorauszahlungen, Ergebnis) stimmen mit der Abrechnung überein."
-        ));
-    } else if !differences.is_empty() {
-        summary.push(format!(
-            "Ergebnis geprüft: {} Abweichung(en) zur Datei:",
-            differences.len()
-        ));
-        summary.extend(differences.into_iter().map(|d| format!("– {d}")));
-    }
 }
 
 /// Die Abrechnung als Datei zum Import, z. B. in eine andere Installation

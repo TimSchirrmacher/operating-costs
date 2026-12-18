@@ -1,7 +1,8 @@
 //! Eine ganze Abrechnung als eine Datei (JSON): Kostenpositionen, Belege, Zähler mit Ständen,
-//! Zeitraum, Texte und Mietzeiten mit Einzelbeträgen, Vorauszahlungen und dem erwarteten
-//! Ergebnis. Zum Übernehmen älterer Abrechnungen, etwa aus der bisherigen Tabelle, und als
-//! Export einer Abrechnung, der sich wieder importieren lässt.
+//! Zeitraum, Texte und Mietzeiten mit Einzelbeträgen und Vorauszahlungen, also nur die
+//! Eingaben: das Ergebnis rechnet die Abrechnung. Zum Übernehmen älterer Abrechnungen, etwa
+//! aus der bisherigen Tabelle, und als Export einer Abrechnung, der sich wieder importieren
+//! lässt.
 //!
 //! Beträge und Stände als Text mit Dezimalkomma ("1562,45") oder als JSON-Zahl, Daten als
 //! JJJJ-MM-TT.
@@ -102,9 +103,6 @@ pub struct Position {
     pub reihenfolge: Option<i32>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notiz: String,
-    /// Kosten im Zeitraum laut Quelle, zum Vergleich nach dem Import
-    #[serde(skip_serializing_if = "Text::is_empty")]
-    pub summe: Text,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -187,20 +185,6 @@ pub struct Tenancy {
     pub neue_vorauszahlung: Text,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub neue_ab: String,
-    /// Ergebnis laut Quelle, zum Vergleich nach dem Import
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub erwartet: Option<Expected>,
-}
-
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct Expected {
-    pub kosten: Text,
-    #[serde(skip_serializing_if = "Text::is_empty")]
-    pub vorauszahlungen: Text,
-    /// Vorauszahlungen minus Kosten: negativ Nachzahlung, positiv Guthaben
-    #[serde(skip_serializing_if = "Text::is_empty")]
-    pub ergebnis: Text,
 }
 
 /// Liest die Datei. Fehler sind für die Ergebnisseite formuliert.
@@ -291,9 +275,6 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             kostenart: p.cost_type,
             reihenfolge: Some(p.sort),
             notiz: p.note.clone(),
-            summe: outcome
-                .total(p.id)
-                .map_or_else(Text::default, |t| Text::cents(t.billed())),
         })
         .collect();
     let belege = view
@@ -358,10 +339,6 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
                 bis: part.to.iso(),
                 leerstand: true,
                 einzelbetraege,
-                erwartet: Some(Expected {
-                    kosten: Text::cents(part.cost),
-                    ..Expected::default()
-                }),
                 ..Tenancy::default()
             });
             continue;
@@ -403,11 +380,6 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             anpassung: inputs.anpassung,
             neue_vorauszahlung: Text(inputs.neue_vorauszahlung),
             neue_ab: inputs.neue_ab,
-            erwartet: Some(Expected {
-                kosten: Text::cents(part.cost),
-                vorauszahlungen: Text::cents(part.prepayments.total),
-                ergebnis: Text::cents(part.balance),
-            }),
         });
     }
     let einstellungen = match serde_json::to_value(&statement.settings) {

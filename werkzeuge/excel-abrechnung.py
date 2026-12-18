@@ -8,7 +8,7 @@
 Gelesen werden die Blätter Objekt (Zeitraum, Flächen, Kostenpositionen, Texte), Ausgaben
 (Belege mit Leistungszeitraum), Wasserzählerstände (abgelesene Stände, ohne die
 geschätzten Summen-Spalten), Individuell (Vorauszahlungen, Heizkosten) und Seriendruck
-(Mietzeiten, Empfänger und das Ergebnis je Mieter, das nach dem Import verglichen wird).
+(Mietzeiten, Empfänger, Anrede). Nur Eingaben: das Ergebnis rechnet die Abrechnung.
 Rechnungen in Zellen wie =1699,13*85/365 bleiben Rechnungen und gehen genau ein.
 
 Nur Python-Standardbibliothek; die Tabelle wird als ZIP mit XML gelesen.
@@ -158,7 +158,7 @@ def main():
         if name and isinstance(area, float):
             einheiten.append(unit(name))
 
-    # Kostenpositionen (ab Zeile 10) mit der Summe im Zeitraum
+    # Kostenpositionen (ab Zeile 10)
     positionen, belege = [], []
     for index, row in enumerate(range(10, 30)):
         name = value(objekt, f"A{row}")
@@ -174,10 +174,10 @@ def main():
         if key == "consumption":
             position["zaehlerart"] = "Wasser"
             position["messeinheit"] = "m³"
+        # Rechnung für genau diesen Zeitraum, z. B. Wasser oder Allgemeinstrom; die übrigen
+        # Positionen kommen aus dem Blatt Ausgaben
         total, formula = cell(objekt, f"C{row}")
         if isinstance(total, float):
-            position["summe"] = cents(total)
-            # Rechnung für genau diesen Zeitraum, z. B. Wasser oder Allgemeinstrom
             if formula and "AnteiligeAusgaben" not in formula:
                 belege.append(
                     {
@@ -280,22 +280,7 @@ def main():
             entry["anpassung"] = "nein"
         if isinstance(heizung, float):
             entry["einzelbetraege"] = {"Heizungskosten": cents(heizung)}
-        erwartet = {"kosten": cents(get(row, "SummeBetriebskosten"))}
-        if not leerstand:
-            erwartet["vorauszahlungen"] = cents(get(row, "SummeVorrauszahlungen"))
-            erwartet["ergebnis"] = cents(get(row, "Summe"))
-        entry["erwartet"] = erwartet
         mietverhaeltnisse.append(entry)
-
-    # Heizungskosten: Summe aller Einzelbeträge, auch des Leerstands
-    for position in positionen:
-        if position["schluessel"] == "direct" and "summe" not in position:
-            total = sum(
-                float(m["einzelbetraege"][position["name"]].replace(",", "."))
-                for m in mietverhaeltnisse
-                if position["name"] in m.get("einzelbetraege", {})
-            )
-            position["summe"] = cents(total)
 
     text = lambda ref: (value(objekt, ref) or "").strip()
     bundle = {

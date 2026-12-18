@@ -42,7 +42,7 @@ Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Contain
 
 ## Export und Import
 
-**Ganze Abrechnung** (Übersicht, „Abrechnung importieren“; Export auf der Seite der Abrechnung): eine JSON-Datei mit Kostenpositionen und ihren Summen, Belegen, Zählern mit abgelesenen Ständen, Zeitraum, Datum, Texten der Einstellungen und den Mietzeiten mit Empfänger, Anrede, Vorauszahlungen, Einzelbeträgen und dem erwarteten Ergebnis. Vorhandene Positionen, Belege und Stände werden übernommen statt doppelt angelegt. Mietzeiten werden den Mietverhältnissen der Eingangskontrolle zugeordnet (gleiche Einheit, überlappend, gleicher Name); weicht die Zeit ab, gilt sie für diese Abrechnung, ohne Gegenstück entsteht ein Mietverhältnis nur für diese Abrechnung. Zähler gehen in die Zählerverwaltung (Rolle `meters_writer`), sonst in die eigenen. Danach vergleicht der Import jede Summe und jedes Ergebnis mit der Datei und listet Abweichungen; mit einem Fehler speichert er nichts. Format:
+**Ganze Abrechnung** (Übersicht, „Abrechnung importieren“; Export auf der Seite der Abrechnung): eine JSON-Datei mit den Eingaben einer Abrechnung: Kostenpositionen, Belege, Zähler mit abgelesenen Ständen, Zeitraum, Datum, Texte der Einstellungen und Mietzeiten mit Empfänger, Anrede, Vorauszahlungen und Einzelbeträgen. Das Ergebnis rechnet die Abrechnung daraus. Vorhandene Positionen, Belege und Stände werden übernommen statt doppelt angelegt. Mietzeiten werden den Mietverhältnissen der Eingangskontrolle zugeordnet (gleiche Einheit, überlappend, gleicher Name); weicht die Zeit ab, gilt sie für diese Abrechnung, ohne Gegenstück entsteht ein Mietverhältnis nur für diese Abrechnung. Zähler gehen in die Zählerverwaltung (Rolle `meters_writer`), sonst in die eigenen. Mit einem Fehler speichert der Import nichts. Format:
 
 ```json
 {"art": "nebenkostenabrechnung", "version": 1, "objekt": "Musterstr. 1",
@@ -50,7 +50,7 @@ Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Contain
  "einheiten": ["Wohnung 1"],
  "einstellungen": {"schwelle": "120", "text_guthaben": "…"},
  "positionen": [{"name": "Wasser", "schluessel": "consumption", "zaehlerart": "Wasser",
-                 "kostenart": 2, "summe": "702,64"}],
+                 "kostenart": 2}],
  "belege": [{"position": "Wasser", "von": "2025-06-01", "bis": "2026-05-31",
              "betrag": "702,64", "rechnung": "(237*2,11+156,6)*1,07"}],
  "zaehler": [{"einheit": "Wohnung 1", "zaehlerart": "Wasser", "zaehler": "Bad",
@@ -58,9 +58,7 @@ Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Contain
  "mietverhaeltnisse": [{"einheit": "Wohnung 1", "mieter": "Erika Muster", "von": "2025-06-01",
                         "bis": "2026-05-31", "empfaenger": "Erika Muster\nMusterstr. 1\n12345 Musterstadt",
                         "anrede": "Hallo Frau Muster,", "vorauszahlungen": "12*200",
-                        "einzelbetraege": {"Heizungskosten": "438,36"},
-                        "erwartet": {"kosten": "2245,37", "vorauszahlungen": "2400,00",
-                                     "ergebnis": "154,63"}},
+                        "einzelbetraege": {"Heizungskosten": "438,36"}},
                        {"einheit": "Wohnung 2", "mieter": "Leerstand", "leerstand": true,
                         "von": "2025-06-01", "bis": "2025-07-31",
                         "einzelbetraege": {"Heizungskosten": "41,29"}}]}
