@@ -93,6 +93,10 @@ pub fn router() -> Router<Shared> {
             get(costs::new_form).post(costs::create),
         )
         .route(
+            "/nebenkosten/objekte/{id}/kosten/alle-uebernehmen",
+            post(costs::take_all),
+        )
+        .route(
             "/nebenkosten/objekte/{id}/kosten/export",
             get(costs::export),
         )

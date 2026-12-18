@@ -4,7 +4,7 @@
 <div class="toolbar">
   <h1>Belege <small>{{ property.name }}</small></h1>
   <div class="actions">
-    <a class="button" href="/nebenkosten/objekte/{{ property.id }}/kosten/neu{% if !position.is_empty() %}?position={{ position }}{% endif %}">Beleg erfassen</a>
+    <a class="button" href="/nebenkosten/objekte/{{ property.id }}/kosten/neu?anzeige_von={{ from }}&amp;anzeige_bis={{ to }}{% if !position.is_empty() %}&amp;position={{ position }}{% endif %}">Beleg erfassen</a>
     <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}">Positionen</a>
     <a class="button secondary" href="/nebenkosten/">Übersicht</a>
   </div>
@@ -58,7 +58,7 @@
     <tbody>
     {% for c in costs %}
       <tr>
-        <td><a href="/nebenkosten/kosten/{{ c.id }}">{{ c.position }}</a></td>
+        <td><a href="/nebenkosten/kosten/{{ c.id }}?anzeige_von={{ from }}&amp;anzeige_bis={{ to }}">{{ c.position }}</a></td>
         <td class="nowrap">{{ c.service }}</td>
         <td class="num">{{ c.amount }}</td>
         <td class="num">{% if c.partial %}{{ c.inside }}{% else %}<span class="muted">ganz</span>{% endif %}</td>
@@ -90,6 +90,13 @@
   {% if list.is_empty() %}
   <p class="hint">Nichts offen.</p>
   {% else %}
+  {% if !show_ignored && takeable > 0 %}
+  <form class="actions" method="post" action="/nebenkosten/objekte/{{ property.id }}/kosten/alle-uebernehmen">
+    <input type="hidden" name="anzeige_von" value="{{ from }}">
+    <input type="hidden" name="anzeige_bis" value="{{ to }}">
+    <button type="submit" class="secondary">Alle {{ takeable }} als Belege übernehmen</button><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Übernimmt jeden Vorschlag wie „Übernehmen“: Betrag und Notiz aus dem Umsatz, die Kostenposition seiner Kategorie und einen Leistungszeitraum im Takt der übrigen Belege der Position, der das Buchungsdatum enthält. Umsätze, deren Kategorie mehreren Positionen zugeordnet ist, bleiben zum einzelnen Übernehmen stehen.</span></span>
+  </form>
+  {% endif %}
   <div class="table-wrap">
   <table>
     <thead><tr><th>Buchung</th><th>Empfänger, Zweck</th><th>Kategorie → Position</th><th class="num">Kosten</th><th></th></tr></thead>
@@ -104,7 +111,7 @@
           {% if show_ignored %}
           <form method="post" action="/nebenkosten/umsaetze/{{ t.id }}/vorschlagen"><input type="hidden" name="zurueck" value="{{ here }}"><button type="submit" class="link">Wieder vorschlagen</button></form>
           {% else %}
-          <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten/neu?umsatz={{ t.id }}">Übernehmen</a>
+          <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten/neu?umsatz={{ t.id }}&amp;anzeige_von={{ from }}&amp;anzeige_bis={{ to }}">Übernehmen</a>
           <form method="post" action="/nebenkosten/umsaetze/{{ t.id }}/ignorieren"><input type="hidden" name="zurueck" value="{{ here }}"><button type="submit" class="link">Ignorieren</button></form>
           {% endif %}
         </td>

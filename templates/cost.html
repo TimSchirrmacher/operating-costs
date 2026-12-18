@@ -21,6 +21,8 @@
 {% endmatch %}
 <form class="panel stack" method="post" action="{{ action }}">
   <input type="hidden" name="umsatz" value="{{ form.umsatz }}">
+  <input type="hidden" name="anzeige_von" value="{{ form.anzeige_von }}">
+  <input type="hidden" name="anzeige_bis" value="{{ form.anzeige_bis }}">
   <div class="fields">
     <label class="wide">Kostenposition
       <select name="position" required>
@@ -41,6 +43,8 @@
 {% match id %}
 {% when Some with (cost_id) %}
 <form class="actions" method="post" action="/nebenkosten/kosten/{{ cost_id }}/loeschen">
+  <input type="hidden" name="anzeige_von" value="{{ form.anzeige_von }}">
+  <input type="hidden" name="anzeige_bis" value="{{ form.anzeige_bis }}">
   <button type="submit" class="danger">Beleg löschen</button>
 </form>
 {% when None %}

@@ -90,6 +90,8 @@ struct ListPage {
     show_ignored: bool,
     suggestions: Option<Vec<Suggestion>>,
     suggestion_hint: String,
+    /// Vorschläge, deren Kategorie genau einer Position zugeordnet ist
+    takeable: usize,
     here: String,
 }
 
@@ -106,6 +108,51 @@ async fn default_period(
     Ok((from, today.last_of_month()))
 }
 
+/// Angezeigter Zeitraum der Belege-Seite, ohne gültige Angabe der voreingestellte
+async fn view_period(
+    db: &impl GenericClient,
+    property_id: i32,
+    from: &str,
+    to: &str,
+) -> Result<(Date, Date), AppError> {
+    let (default_from, default_to) = default_period(db, property_id).await?;
+    let from = optional_date(from, "Von")
+        .ok()
+        .flatten()
+        .unwrap_or(default_from);
+    let to = optional_date(to, "Bis")
+        .ok()
+        .flatten()
+        .filter(|to| *to >= from)
+        .unwrap_or(default_to.max(from));
+    Ok((from, to))
+}
+
+/// Belege-Seite mit diesem Zeitraum
+fn list_url(property_id: i32, (from, to): (Date, Date)) -> String {
+    format!(
+        "{BASE}/objekte/{property_id}/kosten?von={}&bis={}",
+        from.iso(),
+        to.iso()
+    )
+}
+
+/// Buchungsdaten, aus denen Umsätze vorgeschlagen werden
+fn suggestion_window((from, to): (Date, Date)) -> (Date, Date) {
+    (from.add_months(-3), to.add_months(12))
+}
+
+/// Positionen je Kategorie
+fn positions_by_category(positions: &[PositionRow]) -> BTreeMap<i32, Vec<&PositionRow>> {
+    let mut mapped: BTreeMap<i32, Vec<&PositionRow>> = BTreeMap::new();
+    for position in positions {
+        for category_id in &position.category_ids {
+            mapped.entry(*category_id).or_default().push(position);
+        }
+    }
+    mapped
+}
+
 pub async fn page(
     State(state): State<Shared>,
     Path(property_id): Path<i32>,
@@ -113,17 +160,8 @@ pub async fn page(
 ) -> PageResult {
     let db = state.db().await?;
     let property = model::property(&**db, property_id).await?;
-    let (default_from, default_to) = default_period(&**db, property_id).await?;
-    let from = optional_date(&query.von, "Von")
-        .ok()
-        .flatten()
-        .unwrap_or(default_from);
-    let to = optional_date(&query.bis, "Bis")
-        .ok()
-        .flatten()
-        .filter(|to| *to >= from)
-        .unwrap_or(default_to.max(from));
-    let period = (from, to);
+    let period = view_period(&**db, property_id, &query.von, &query.bis).await?;
+    let (from, to) = period;
     let positions = model::positions(&**db, property_id).await?;
     let all_costs = model::costs(&**db, property_id).await?;
     let selected: Option<i32> = query.position.parse().ok();
@@ -184,13 +222,10 @@ pub async fn page(
     // Vorschläge aus den Umsätzen der Kategorien, die einer Position zugeordnet sind
     let show_ignored = query.ignoriert == "ja";
     let categories = model::all_categories(&**db).await?;
-    let mut mapped: BTreeMap<i32, Vec<&PositionRow>> = BTreeMap::new();
-    for position in &positions {
-        for category_id in &position.category_ids {
-            mapped.entry(*category_id).or_default().push(position);
-        }
-    }
+    let mapped = positions_by_category(&positions);
     let category_ids: Vec<i32> = mapped.keys().copied().collect();
+    let (window_from, window_to) = suggestion_window(period);
+    let mut takeable = 0;
     let (suggestions, suggestion_hint) = if categories.is_none() {
         (
             None,
@@ -203,14 +238,13 @@ pub async fn page(
                 .to_owned(),
         )
     } else {
-        let transactions = model::transactions(
-            &**db,
-            &category_ids,
-            from.add_months(-3),
-            to.add_months(12),
-            show_ignored,
-        )
-        .await?;
+        let transactions =
+            model::transactions(&**db, &category_ids, window_from, window_to, show_ignored).await?;
+        takeable = transactions.as_ref().map_or(0, |list| {
+            list.iter()
+                .filter(|t| mapped.get(&t.category_id).is_some_and(|p| p.len() == 1))
+                .count()
+        });
         let category_name = |id: i32| {
             categories
                 .as_ref()
@@ -240,9 +274,7 @@ pub async fn page(
                         .collect(),
                 ),
                 format!(
-                    "Umsätze der Kategorien mit Buchung vom {} bis {}, die noch kein Beleg sind.",
-                    from.add_months(-3),
-                    to.add_months(12)
+                    "Umsätze der Kategorien mit Buchung vom {window_from} bis {window_to}, die noch kein Beleg sind."
                 ),
             ),
         }
@@ -275,6 +307,7 @@ pub async fn page(
         show_ignored,
         suggestions,
         suggestion_hint,
+        takeable,
         here,
         property,
     })
@@ -293,6 +326,9 @@ pub struct CostForm {
     pub umsatz: String,
     /// "weiter": nach dem Speichern gleich den nächsten Beleg erfassen
     pub weiter: String,
+    /// Zeitraum der Belege-Seite, zu dem es nach dem Speichern zurückgeht
+    pub anzeige_von: String,
+    pub anzeige_bis: String,
 }
 
 struct ValidCost {
@@ -322,7 +358,30 @@ impl CostForm {
                 .transaction_id
                 .map(|t| model::transaction_key(t, cost.transaction_part))
                 .unwrap_or_default(),
-            weiter: String::new(),
+            ..Self::default()
+        }
+    }
+
+    /// Betrag, Notiz und Leistungszeitraum aus einem Umsatz. Der Zeitraum enthält das
+    /// Buchungsdatum, siehe [`booking_period`].
+    fn take_transaction(&mut self, t: &Transaction, costs: &[CostRow]) {
+        self.umsatz = t.key();
+        self.betrag = amount_input(-t.amount);
+        self.notiz = [t.counterparty.trim(), t.description.trim()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(": ")
+            .chars()
+            .take(200)
+            .collect();
+        if let Ok(position_id) = self.position.parse::<i32>() {
+            let (from, to) = booking_period(
+                costs.iter().filter(|c| c.position_id == position_id),
+                t.date,
+            );
+            self.von = from.iso();
+            self.bis = to.iso();
         }
     }
 
@@ -419,7 +478,7 @@ async fn cost_page(
     db: &impl GenericClient,
     property_id: i32,
     id: Option<i32>,
-    form: CostForm,
+    mut form: CostForm,
     errors: Vec<String>,
 ) -> PageResult {
     let property = model::property(db, property_id).await?;
@@ -429,10 +488,13 @@ async fn cost_page(
         Ok(Some(amount)) if formula::is_formula(&form.betrag) => format!("= {}", euro(amount)),
         _ => String::new(),
     };
+    let view = view_period(db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
+    form.anzeige_von = view.0.iso();
+    form.anzeige_bis = view.1.iso();
     render(&CostPage {
         nav: "nebenkosten",
         errors,
-        back: format!("{BASE}/objekte/{property_id}/kosten"),
+        back: list_url(property_id, view),
         action: match id {
             Some(id) => format!("{BASE}/kosten/{id}"),
             None => format!("{BASE}/objekte/{property_id}/kosten/neu"),
@@ -465,11 +527,52 @@ fn next_period(last: &CostRow) -> (Date, Date) {
     }
 }
 
+/// Leistungszeitraum für einen Umsatz: im Takt des Belegs der Position, der der Buchung am
+/// nächsten liegt (gleich lang, bei ganzen Monaten wieder ganze Monate), so verschoben, dass
+/// er das Buchungsdatum enthält. Ohne Beleg das Kalenderjahr der Buchung.
+fn booking_period<'a>(costs: impl Iterator<Item = &'a CostRow>, booked: Date) -> (Date, Date) {
+    let distance = |c: &CostRow| {
+        if booked < c.from {
+            booked.days_until(c.from)
+        } else {
+            c.to.days_until(booked).max(0)
+        }
+    };
+    let Some(pattern) = costs.min_by_key(|c| (distance(c), std::cmp::Reverse((c.to, c.id)))) else {
+        return (
+            Date {
+                month: 1,
+                day: 1,
+                ..booked
+            },
+            Date {
+                month: 12,
+                day: 31,
+                ..booked
+            },
+        );
+    };
+    let whole_months = pattern.from.day == 1 && pattern.to == pattern.to.last_of_month();
+    if whole_months {
+        let months = pattern.from.months_until(pattern.to.add_days(1)).max(1);
+        let step = pattern.from.months_until(booked).div_euclid(months);
+        let from = pattern.from.add_months(step * months);
+        (from, from.add_months(months).add_days(-1))
+    } else {
+        let days = pattern.from.days_until(pattern.to) + 1;
+        let step = pattern.from.days_until(booked).div_euclid(days);
+        let from = pattern.from.add_days(step * days);
+        (from, from.add_days(days - 1))
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct NewQuery {
     pub position: String,
     pub umsatz: String,
+    pub anzeige_von: String,
+    pub anzeige_bis: String,
 }
 
 pub async fn new_form(
@@ -479,22 +582,14 @@ pub async fn new_form(
 ) -> PageResult {
     let db = state.db().await?;
     let positions = model::positions(&**db, property_id).await?;
+    let costs = model::costs(&**db, property_id).await?;
     let mut form = CostForm {
-        position: query.position.clone(),
+        position: query.position,
+        anzeige_von: query.anzeige_von,
+        anzeige_bis: query.anzeige_bis,
         ..CostForm::default()
     };
-    let mut booked = None;
     if let Some(t) = model::transaction(&**db, &query.umsatz).await? {
-        form.umsatz = t.key();
-        form.betrag = amount_input(-t.amount);
-        form.notiz = [t.counterparty.trim(), t.description.trim()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(": ")
-            .chars()
-            .take(200)
-            .collect();
         if form.position.is_empty()
             && let Some(position) = positions
                 .iter()
@@ -502,29 +597,55 @@ pub async fn new_form(
         {
             form.position = position.id.to_string();
         }
-        booked = Some(t.date);
-    }
-    if let Ok(position_id) = form.position.parse::<i32>() {
-        let costs = model::costs(&**db, property_id).await?;
-        let last = costs
+        form.take_transaction(&t, &costs);
+    } else if let Ok(position_id) = form.position.parse::<i32>()
+        && let Some(last) = costs
             .iter()
             .filter(|c| c.position_id == position_id)
-            .max_by_key(|c| (c.to, c.id));
-        let period = match (last, booked) {
-            (Some(last), _) => Some(next_period(last)),
-            (None, Some(date)) => Date::new(date.year, 1, 1).zip(Date::new(date.year, 12, 31)),
-            (None, None) => None,
-        };
-        if let Some((from, to)) = period {
-            form.von = from.iso();
-            form.bis = to.iso();
-        }
+            .max_by_key(|c| (c.to, c.id))
+    {
+        let (from, to) = next_period(last);
+        form.von = from.iso();
+        form.bis = to.iso();
     }
     cost_page(&**db, property_id, None, form, Vec::new()).await
 }
 
-fn unique_violation(error: &tokio_postgres::Error) -> bool {
-    error.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION)
+/// Speichert einen Beleg; `false`, wenn sein Umsatz schon ein Beleg ist
+async fn insert_cost(
+    db: &impl GenericClient,
+    cost: &ValidCost,
+) -> Result<bool, tokio_postgres::Error> {
+    let inserted = db
+        .execute(
+            "INSERT INTO operating_costs.costs
+                 (position_id, amount, formula, service_from, service_to, note, transaction_id,
+                  transaction_part)
+             VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7,
+                     $8)
+             ON CONFLICT DO NOTHING",
+            &[
+                &cost.position_id,
+                &cost.amount,
+                &cost.formula,
+                &cost.from.iso(),
+                &cost.to.iso(),
+                &cost.note,
+                &cost.transaction_id,
+                &cost.transaction_part,
+            ],
+        )
+        .await?;
+    Ok(inserted > 0)
+}
+
+/// Hinweis, wenn der Beleg im angezeigten Zeitraum nicht zu sehen ist
+fn outside_hint(cost: &ValidCost, view: (Date, Date)) -> &'static str {
+    if calc::prorate(cost.amount, (cost.from, cost.to), view).0 > 0 {
+        ""
+    } else {
+        " Sein Leistungszeitraum liegt außerhalb des angezeigten Zeitraums."
+    }
 }
 
 pub async fn create(
@@ -538,47 +659,32 @@ pub async fn create(
         Ok(cost) => cost,
         Err(errors) => return cost_page(&**db, property_id, None, form, errors).await,
     };
-    let result = db
-        .execute(
-            "INSERT INTO operating_costs.costs
-                 (position_id, amount, formula, service_from, service_to, note, transaction_id,
-                  transaction_part)
-             VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7,
-                     $8)",
-            &[
-                &cost.position_id,
-                &cost.amount,
-                &cost.formula,
-                &cost.from.iso(),
-                &cost.to.iso(),
-                &cost.note,
-                &cost.transaction_id,
-                &cost.transaction_part,
-            ],
-        )
-        .await;
-    if let Err(error) = result {
-        if unique_violation(&error) {
-            let message = "Dieser Umsatz ist schon ein Beleg.".to_owned();
-            return cost_page(&**db, property_id, None, form, vec![message]).await;
-        }
-        return Err(error.into());
+    if !insert_cost(&**db, &cost).await? {
+        let message = "Dieser Umsatz ist schon ein Beleg.".to_owned();
+        return cost_page(&**db, property_id, None, form, vec![message]).await;
     }
+    let view = view_period(&**db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
     let name = positions
         .iter()
         .find(|p| p.id == cost.position_id)
         .map_or("", |p| p.name.as_str());
-    let notice = format!("Beleg {} über {} gespeichert.", name, euro(cost.amount));
+    let notice = format!(
+        "Beleg {} über {} gespeichert.{}",
+        name,
+        euro(cost.amount),
+        outside_hint(&cost, view)
+    );
     if form.weiter == "ja" {
         return Ok(redirect_with(
-            &format!("{BASE}/objekte/{property_id}/kosten/neu"),
+            &format!(
+                "{BASE}/objekte/{property_id}/kosten/neu?anzeige_von={}&anzeige_bis={}",
+                view.0.iso(),
+                view.1.iso()
+            ),
             &notice,
         ));
     }
-    Ok(redirect_with(
-        &format!("{BASE}/objekte/{property_id}/kosten"),
-        &notice,
-    ))
+    Ok(redirect_with(&list_url(property_id, view), &notice))
 }
 
 async fn cost_row(db: &impl GenericClient, id: i32) -> Result<(i32, CostRow), AppError> {
@@ -599,17 +705,27 @@ async fn cost_row(db: &impl GenericClient, id: i32) -> Result<(i32, CostRow), Ap
     Ok((property_id, cost))
 }
 
-pub async fn edit_form(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+/// Zeitraum der Belege-Seite, von der aus ein Beleg geöffnet oder gelöscht wird
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ViewForm {
+    pub anzeige_von: String,
+    pub anzeige_bis: String,
+}
+
+pub async fn edit_form(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Query(view): Query<ViewForm>,
+) -> PageResult {
     let db = state.db().await?;
     let (property_id, cost) = cost_row(&**db, id).await?;
-    cost_page(
-        &**db,
-        property_id,
-        Some(id),
-        CostForm::from_row(&cost),
-        Vec::new(),
-    )
-    .await
+    let form = CostForm {
+        anzeige_von: view.anzeige_von,
+        anzeige_bis: view.anzeige_bis,
+        ..CostForm::from_row(&cost)
+    };
+    cost_page(&**db, property_id, Some(id), form, Vec::new()).await
 }
 
 pub async fn update(
@@ -639,19 +755,29 @@ pub async fn update(
         ],
     )
     .await?;
+    let view = view_period(&**db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
     Ok(redirect_with(
-        &format!("{BASE}/objekte/{property_id}/kosten"),
-        &format!("Beleg über {} gespeichert.", euro(cost.amount)),
+        &list_url(property_id, view),
+        &format!(
+            "Beleg über {} gespeichert.{}",
+            euro(cost.amount),
+            outside_hint(&cost, view)
+        ),
     ))
 }
 
-pub async fn delete(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+pub async fn delete(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<ViewForm>,
+) -> PageResult {
     let db = state.db().await?;
     let (property_id, cost) = cost_row(&**db, id).await?;
     db.execute("DELETE FROM operating_costs.costs WHERE id = $1", &[&id])
         .await?;
+    let view = view_period(&**db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
     Ok(redirect_with(
-        &format!("{BASE}/objekte/{property_id}/kosten"),
+        &list_url(property_id, view),
         &format!(
             "Beleg über {} gelöscht.{}",
             euro(cost.amount),
@@ -662,6 +788,77 @@ pub async fn delete(State(state): State<Shared>, Path(id): Path<i32>) -> PageRes
             }
         ),
     ))
+}
+
+/// Alle Vorschläge des angezeigten Zeitraums als Belege übernehmen, wie mit „Übernehmen“.
+/// Umsätze, deren Kategorie mehreren Positionen zugeordnet ist, bleiben stehen.
+pub async fn take_all(
+    State(state): State<Shared>,
+    Path(property_id): Path<i32>,
+    Form(form): Form<ViewForm>,
+) -> PageResult {
+    let mut db = state.db().await?;
+    let view = view_period(&**db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
+    let back = list_url(property_id, view);
+    let positions = model::positions(&**db, property_id).await?;
+    let mapped = positions_by_category(&positions);
+    let category_ids: Vec<i32> = mapped.keys().copied().collect();
+    let (window_from, window_to) = suggestion_window(view);
+    let transactions = if category_ids.is_empty() {
+        Vec::new()
+    } else {
+        match model::transactions(&**db, &category_ids, window_from, window_to, false).await? {
+            Some(list) => list,
+            None => return Ok(redirect_with(&back, "Die Umsätze sind nicht lesbar.")),
+        }
+    };
+    let mut costs = model::costs(&**db, property_id).await?;
+    let (mut taken, mut ambiguous, mut failed, mut sum) = (0, 0, 0, 0);
+    let tx = db.transaction().await?;
+    // älteste zuerst, damit neue Belege einer Position ohne Beleg den Takt vorgeben
+    for t in transactions.iter().rev() {
+        let [position] = mapped.get(&t.category_id).map_or(&[][..], Vec::as_slice) else {
+            ambiguous += 1;
+            continue;
+        };
+        let mut form = CostForm {
+            position: position.id.to_string(),
+            ..CostForm::default()
+        };
+        form.take_transaction(t, &costs);
+        let Ok(cost) = form.validate(&positions) else {
+            failed += 1;
+            continue;
+        };
+        if insert_cost(&*tx, &cost).await? {
+            taken += 1;
+            sum += cost.amount;
+            costs.push(CostRow {
+                id: 0,
+                position_id: cost.position_id,
+                amount: cost.amount,
+                formula: cost.formula,
+                from: cost.from,
+                to: cost.to,
+                note: cost.note,
+                transaction_id: cost.transaction_id,
+                transaction_part: cost.transaction_part,
+            });
+        }
+    }
+    tx.commit().await?;
+    let mut notice = format!("{taken} Belege über zusammen {} übernommen.", euro(sum));
+    if ambiguous > 0 {
+        notice.push_str(&format!(
+            " {ambiguous} Umsätze sind noch offen, weil ihre Kategorie mehreren Positionen zugeordnet ist."
+        ));
+    }
+    if failed > 0 {
+        notice.push_str(&format!(
+            " {failed} Umsätze ließen sich nicht übernehmen, bitte einzeln öffnen."
+        ));
+    }
+    Ok(redirect_with(&back, &notice))
 }
 
 // Umsätze ignorieren
@@ -828,30 +1025,19 @@ pub async fn import(
     }
     if outcome.is_ok() {
         let tx = db.transaction().await?;
+        let mut inserted = 0;
         for cost in &new {
-            tx.execute(
-                "INSERT INTO operating_costs.costs
-                     (position_id, amount, formula, service_from, service_to, note, transaction_id,
-                      transaction_part)
-                 VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7,
-                         $8)",
-                &[
-                    &cost.position_id,
-                    &cost.amount,
-                    &cost.formula,
-                    &cost.from.iso(),
-                    &cost.to.iso(),
-                    &cost.note,
-                    &cost.transaction_id,
-                    &cost.transaction_part,
-                ],
-            )
-            .await?;
+            if insert_cost(&*tx, cost).await? {
+                inserted += 1;
+            }
         }
         tx.commit().await?;
         outcome.summary.push(format!(
             "Belege: {}.",
-            counts(&[(new.len(), "neu"), (skipped, "schon vorhanden")])
+            counts(&[
+                (inserted, "neu"),
+                (skipped + new.len() - inserted, "schon vorhanden"),
+            ])
         ));
     }
     outcome.render("nebenkosten", "Belege importieren", &back)
@@ -892,6 +1078,44 @@ mod tests {
         assert_eq!(
             next_period(&cost("2025-06-15", "2026-06-14")),
             (d("2026-06-15"), d("2027-06-14"))
+        );
+    }
+
+    #[test]
+    fn puts_a_booking_into_the_period_of_the_nearest_receipt() {
+        let year = [cost("2025-06-01", "2026-05-31")];
+        // gleiches Abrechnungsjahr, nicht das folgende
+        assert_eq!(
+            booking_period(year.iter(), d("2025-08-15")),
+            (d("2025-06-01"), d("2026-05-31"))
+        );
+        assert_eq!(
+            booking_period(year.iter(), d("2026-07-01")),
+            (d("2026-06-01"), d("2027-05-31"))
+        );
+        assert_eq!(
+            booking_period(year.iter(), d("2025-05-31")),
+            (d("2024-06-01"), d("2025-05-31"))
+        );
+        // monatliche Abschläge: der Monat der Buchung, auch mit einem jährlichen Beleg davor
+        let months = [
+            cost("2024-01-01", "2024-12-31"),
+            cost("2025-05-01", "2025-05-31"),
+        ];
+        assert_eq!(
+            booking_period(months.iter(), d("2025-09-30")),
+            (d("2025-09-01"), d("2025-09-30"))
+        );
+        // nach Tagen
+        let days = [cost("2025-06-15", "2026-06-14")];
+        assert_eq!(
+            booking_period(days.iter(), d("2026-06-15")),
+            (d("2026-06-15"), d("2027-06-14"))
+        );
+        // ohne Beleg das Kalenderjahr
+        assert_eq!(
+            booking_period([].iter(), d("2026-03-04")),
+            (d("2026-01-01"), d("2026-12-31"))
         );
     }
 }
