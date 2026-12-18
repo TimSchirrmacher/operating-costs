@@ -176,6 +176,13 @@ pub fn escape(text: &str) -> String {
             '>' => out.push_str(r"\textgreater{}"),
             '|' => out.push_str(r"\textbar{}"),
             '€' => out.push_str(r"\euro{}"),
+            // Sonderleerzeichen und unsichtbare Zeichen aus Word/Excel kennt pdflatex nicht
+            '\u{a0}' => out.push('~'),
+            '\u{2009}' | '\u{200a}' | '\u{202f}' => out.push_str(r"\,"),
+            '\u{2000}'..='\u{2008}' | '\u{205f}' | '\u{3000}' => out.push(' '),
+            '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' => {}
+            '\u{2010}' | '\u{2011}' => out.push('-'),
+            '\u{2212}' => out.push_str(r"\textminus{}"),
             '\n' | '\t' => out.push(' '),
             c if c.is_control() => {}
             c => out.push(c),
@@ -328,6 +335,10 @@ mod tests {
             r"50\% \& \$5 \#1 a\_b \{x\} \textbackslash{} \textasciitilde{} \textasciicircum{} \euro{}"
         );
         assert_eq!(escape("Zeile\nzwei"), "Zeile zwei");
+        assert_eq!(
+            escape("z.\u{202f}B. 5\u{a0}m² a\u{200b}b \u{2212}3"),
+            r"z.\,B. 5~m² ab \textminus{}3"
+        );
     }
 
     #[test]
