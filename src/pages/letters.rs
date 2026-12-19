@@ -13,6 +13,7 @@ use serde::Deserialize;
 use super::{BASE, Fields, NoticeQuery, field, quantity, redirect_with};
 use crate::{
     calc::Key,
+    filters,
     format::euro,
     model::{self, LetterInput, LetterRow},
     statement::{self, Adjustment, View},
@@ -244,7 +245,7 @@ fn page_for(
             .letter_date
             .first_of_month()
             .add_months(1)
-            .iso_month(),
+            .short_month(),
         generated: letter.generated.clone().unwrap_or_default(),
         stale,
         can_record: letter.generated.is_some()
@@ -304,7 +305,9 @@ fn inputs_from(fields: &Fields, view: &View, previous: &LetterInput) -> LetterIn
         vorauszahlungen_text: text("vorauszahlungen_text"),
         anpassung: anpassung.into(),
         neue_vorauszahlung: text("neue_vorauszahlung"),
-        neue_ab: text("neue_ab"),
+        // Wie bisher als JJJJ-MM speichern, das Feld zeigt MM/JJJJ
+        neue_ab: crate::date::Date::parse_month(&text("neue_ab"))
+            .map_or_else(|| text("neue_ab"), crate::date::Date::iso_month),
         hinterlegen: if text("hinterlegen") == "ja" {
             "ja".into()
         } else {

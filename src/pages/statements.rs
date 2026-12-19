@@ -19,6 +19,7 @@ use crate::{
     calc::Key,
     date::Date,
     exchange::{Cell, Table},
+    filters,
     format::{euro, parse_amount},
     model::{self, LetterInput, Property, Settings, Statement, UnitRow},
     statement::{self, View},

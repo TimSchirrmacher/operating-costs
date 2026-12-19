@@ -333,7 +333,7 @@ impl View {
             return Ok(self.statement.letter_date.first_of_month().add_months(1));
         }
         Date::parse_month(text)
-            .ok_or_else(|| format!("„{text}“ ist kein Monat (JJJJ-MM) für die neue Vorauszahlung."))
+            .ok_or_else(|| format!("„{text}“ ist kein Monat (MM/JJJJ) für die neue Vorauszahlung."))
     }
 
     /// Neue Vorauszahlung: von Hand eingetragen oder ab der Schwelle vorgeschlagen. Keine,

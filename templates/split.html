@@ -28,8 +28,8 @@
   <div class="fields">
     <label class="wide">Titel <input name="titel" value="{{ title }}" maxlength="200" placeholder="z. B. Grundbesitzabgaben 2025"></label>
     <label><span>Gilt ab<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Ab diesem Tag teilt der Bescheid die Belege von {{ group.name }} auf, bis zum Beginn des nächsten Bescheids dieser Position. Vor dem ersten Bescheid gilt der erste. Ein Beleg über den Beginn hinaus wird nach Tagen auf beide Bescheide verteilt.</span></span></span>
-      <input type="date" name="von" value="{{ from }}" required></label>
-    <label>Bis <small>laut Bescheid</small><input type="date" name="bis" value="{{ to }}"></label>
+      <input name="von" value="{{ from|de }}" required data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
+    <label>Bis <small>laut Bescheid</small><input name="bis" value="{{ to|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
     <label><span>Gesamtbetrag laut Bescheid<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Nur zur Kontrolle der Komponenten: Ihre Summe sollte ihm entsprechen.</span></span></span>
       <input name="gesamt" value="{{ total }}" class="amount" inputmode="decimal"></label>
   </div>

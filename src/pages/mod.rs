@@ -198,6 +198,7 @@ pub fn router() -> Router<Shared> {
         )
         .route("/nebenkosten/health", get(web::health))
         .route("/nebenkosten/static/app.css", get(web::css))
+        .route("/nebenkosten/static/datum.js", get(web::datum))
         .route("/nebenkosten/static/favicon.svg", get(web::favicon))
 }
 
@@ -234,7 +235,8 @@ pub fn parse_date(text: &str, label: &str) -> Result<Date, String> {
     if text.is_empty() {
         return Err(format!("{label} fehlt."));
     }
-    Date::parse(&iso_date(text)).ok_or_else(|| format!("{label}: „{text}“ ist kein Datum."))
+    Date::parse(&iso_date(text))
+        .ok_or_else(|| format!("{label}: „{text}“ ist kein Datum (TT.MM.JJJJ)."))
 }
 
 pub fn optional_date(text: &str, label: &str) -> Result<Option<Date>, String> {

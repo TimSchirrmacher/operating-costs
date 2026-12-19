@@ -219,6 +219,8 @@ pub async fn health(State(state): State<Shared>) -> StatusCode {
 /// Prüfsumme des Stylesheets für seine Adresse (`app.css?v=...`). Nach einem Update lädt der
 /// Browser so die neue Datei, statt bis zu einer Stunde die alte aus dem Cache zu nehmen.
 pub const CSS_VERSION: u64 = fnv1a(include_bytes!("../static/app.css"));
+/// Prüfsumme der Datums- und Monatsauswahl (`datum.js?v=...`)
+pub const DATUM_VERSION: u64 = fnv1a(include_bytes!("../static/datum.js"));
 
 const fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -233,6 +235,14 @@ const fn fnv1a(bytes: &[u8]) -> u64 {
 
 pub async fn css() -> Response {
     static_file("text/css; charset=utf-8", include_str!("../static/app.css"))
+}
+
+/// Deutsche Auswahl für Datum und Monat, unabhängig von der Sprache des Browsers
+pub async fn datum() -> Response {
+    static_file(
+        "text/javascript; charset=utf-8",
+        include_str!("../static/datum.js"),
+    )
 }
 
 /// Symbol im Browser-Tab: ein Haus

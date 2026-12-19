@@ -16,6 +16,7 @@ use crate::{
     calc,
     date::Date,
     exchange::{Cell, FormatQuery, Outcome, Table, counts},
+    filters,
     format::{amount_input, euro},
     formula,
     model::{self, Category, CostRow, PositionRow, Property, Transaction},

@@ -48,20 +48,42 @@ impl Date {
         valid.then_some(Self { year, month, day })
     }
 
-    /// "2026-12-16"
+    /// "2026-12-16" oder "16.12.2026"
     pub fn parse(input: &str) -> Option<Self> {
-        let mut parts = input.trim().split('-');
-        let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
-        if parts.next().is_some() || year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        let input = input.trim();
+        let number = |text: &str, sizes: std::ops::RangeInclusive<usize>| -> Option<u32> {
+            if sizes.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) {
+                text.parse().ok()
+            } else {
+                None
+            }
+        };
+        let german = input.contains('.');
+        let mut parts = input.split(if german { '.' } else { '-' });
+        let (first, second, third) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
             return None;
         }
-        Self::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)
+        let (year, month, day) = if german {
+            (
+                number(third, 4..=4)?,
+                number(second, 1..=2)?,
+                number(first, 1..=2)?,
+            )
+        } else {
+            (
+                number(first, 4..=4)?,
+                number(second, 2..=2)?,
+                number(third, 2..=2)?,
+            )
+        };
+        Self::new(i32::try_from(year).ok()?, month, day)
     }
 
-    /// Monatserster aus "2027-03", "2027-03-01" oder "03/2027"
+    /// Monatserster aus "2027-03", "2027-03-01", "03/2027" oder "03.2027"
     pub fn parse_month(input: &str) -> Option<Self> {
         let input = input.trim();
-        if let Some((month, year)) = input.split_once('/') {
+        if let Some((month, year)) = input.split_once(['/', '.']) {
             if month.len() > 2 || year.len() != 4 {
                 return None;
             }
@@ -217,6 +239,10 @@ mod tests {
     fn parses_and_formats() {
         assert_eq!(d("2024-02-29").to_string(), "29.02.2024");
         assert!(Date::parse("2025-02-29").is_none());
+        assert_eq!(d("29.2.2024"), d("2024-02-29"));
+        assert!(Date::parse("29.02.24").is_none());
+        assert!(Date::parse("2024-2-29").is_none());
+        assert_eq!(Date::parse_month("03.2027"), Some(d("2027-03-01")));
         assert_eq!(Date::parse_month("2027-03"), Some(d("2027-03-01")));
         assert_eq!(Date::parse_month("3/2027"), Some(d("2027-03-01")));
         assert!(Date::parse_month("2027-03-02").is_none());

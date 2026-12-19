@@ -17,7 +17,7 @@
 <form class="panel stack" id="erfassen" method="post" action="/nebenkosten/objekte/{{ property.id }}/ablesungen">
   <h2>{% if existing %}Ablesung vom Stichtag ändern{% else %}Ablesung erfassen{% endif %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Leere Felder bleiben ohne Stand. Fehlt der Stand genau am Anfang oder Ende eines Abrechnungszeitraums, wird er aus den Ablesungen davor und danach geschätzt (gleichmäßiger Verbrauch, auf ganze Einheiten gerundet); bis zu 7 Tage daneben gilt der abgelesene Wert.</span></span></h2>
   <div class="fields">
-    <label>Stichtag (Stand am Ende des Tages) <input type="date" name="datum" value="{{ date }}" required></label>
+    <label>Stichtag (Stand am Ende des Tages) <input name="datum" value="{{ date|de }}" required data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
   </div>
   <div class="fields">
     {% for i in inputs %}

@@ -525,3 +525,35 @@ td.sub { padding-left: 28px; }
     .scan-split { grid-template-columns: minmax(0, 1fr); }
     .scan-view { position: static; }
 }
+
+/* Auswahl für Datum und Monat (static/datum.js) */
+.datum-popup {
+    position: absolute;
+    z-index: 50;
+    width: 252px;
+    padding: 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+.datum-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.datum-title { font-weight: 600; }
+.datum-popup button {
+    justify-content: center;
+    min-height: 30px;
+    padding: 2px 4px;
+    font-weight: 400;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid transparent;
+}
+.datum-popup button:hover { background: var(--bg); border-color: var(--line); }
+.datum-popup .datum-nav { width: 32px; font-size: 18px; }
+.datum-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.datum-grid.datum-months { grid-template-columns: repeat(4, 1fr); }
+.datum-weekday { padding: 2px 0; font-size: 12px; color: var(--muted); text-align: center; }
+.datum-popup .datum-cell.today { border-color: var(--accent); }
+.datum-popup .datum-cell.selected { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.datum-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+.datum-popup .datum-today { color: var(--accent); }

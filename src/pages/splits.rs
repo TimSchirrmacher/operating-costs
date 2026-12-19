@@ -20,6 +20,7 @@ use crate::{
     bescheid::{self, Topic},
     calc::Key,
     date::Date,
+    filters,
     format::{amount_input, euro},
     formula,
     model::{self, DraftShare, PositionRow, Property, ShareRow, SplitRow},

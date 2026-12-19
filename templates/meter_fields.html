@@ -8,8 +8,8 @@
   <label><span>Zählerart<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Die Zählerart muss zur Zählerart der Kostenposition passen. Bei einem Zählertausch den alten Zähler mit „Ausgebaut am“ beenden und einen neuen anlegen; der Verbrauch beider wird addiert.</span></span></span><input name="art" value="{{ meter.art }}" list="zaehlerarten-m" maxlength="100" required></label>
   <label>Bezeichnung <input name="name" value="{{ meter.name }}" maxlength="100" placeholder="z. B. Bad"></label>
   <label>Zählernummer <input name="nummer" value="{{ meter.nummer }}" maxlength="100"></label>
-  <label>Eingebaut am <input type="date" name="eingebaut" value="{{ meter.eingebaut }}"></label>
-  <label>Ausgebaut am <input type="date" name="ausgebaut" value="{{ meter.ausgebaut }}"></label>
+  <label>Eingebaut am <input name="eingebaut" value="{{ meter.eingebaut|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
+  <label>Ausgebaut am <input name="ausgebaut" value="{{ meter.ausgebaut|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
   <label class="wide">Notiz <input name="notiz" value="{{ meter.notiz }}" maxlength="500"></label>
 </div>
 <datalist id="zaehlerarten-m">{% for k in kinds %}<option value="{{ k }}">{% endfor %}<option value="Wasser"><option value="Warmwasser"><option value="Strom"><option value="Gas"></datalist>

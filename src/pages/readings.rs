@@ -15,6 +15,7 @@ use super::{BASE, Fields, field, parse_date, quantity, redirect_with};
 use crate::{
     date::Date,
     exchange::{Cell, FormatQuery, Outcome, Table, counts, iso_date},
+    filters,
     format::parse_amount,
     model::{self, MeterRow, Property, UnitRow},
     web::{AppError, PageResult, Shared, render},

@@ -12,8 +12,8 @@
 {% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
 
 <form class="filters panel" method="get" action="/nebenkosten/objekte/{{ property.id }}/kosten">
-  <label>Zeitraum von <input type="date" name="von" value="{{ from }}"></label>
-  <label>bis <input type="date" name="bis" value="{{ to }}"></label>
+  <label>Zeitraum von <input name="von" value="{{ from|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
+  <label>bis <input name="bis" value="{{ to|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
   <label>Kostenposition
     <select name="position">
       <option value="">alle</option>

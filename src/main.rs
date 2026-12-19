@@ -5,6 +5,7 @@ mod calc;
 mod config;
 mod date;
 mod exchange;
+mod filters;
 mod format;
 mod formula;
 mod migrate;

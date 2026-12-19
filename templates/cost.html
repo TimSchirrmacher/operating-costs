@@ -31,8 +31,8 @@
       </select>
     </label>
     <label><span>Betrag in € oder Rechnung<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Als Betrag geht auch eine Rechnung wie <code>(237*2,11+156,6)*1,07</code> oder <code>1699,13*85/365</code>; sie bleibt beim Beleg gespeichert. Gutschriften negativ.</span></span></span><input name="betrag" value="{{ form.betrag }}" inputmode="decimal" maxlength="200" required>{% if !preview.is_empty() %}<span>{{ preview }}</span>{% endif %}</label>
-    <label><span>Leistung von<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Der Leistungszeitraum ist der Zeitraum, für den die Kosten anfallen, nicht das Zahlungsdatum. Überschneidet er den Abrechnungszeitraum nur teilweise, zählt der Anteil nach Tagen.</span></span></span><input type="date" name="von" value="{{ form.von }}" required></label>
-    <label>Leistung bis <input type="date" name="bis" value="{{ form.bis }}" required></label>
+    <label><span>Leistung von<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Der Leistungszeitraum ist der Zeitraum, für den die Kosten anfallen, nicht das Zahlungsdatum. Überschneidet er den Abrechnungszeitraum nur teilweise, zählt der Anteil nach Tagen.</span></span></span><input name="von" value="{{ form.von|de }}" required data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
+    <label>Leistung bis <input name="bis" value="{{ form.bis|de }}" required data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
     <label class="wide">Notiz <input name="notiz" value="{{ form.notiz }}" maxlength="500"></label>
   </div>
   <div class="actions">
