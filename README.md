@@ -136,6 +136,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.10.1 (2026-12-19)
+
+- Ablesungen leiten zur Zählerverwaltung um, wenn sie die Zähler des Objekts führt
+
 ### 0.10.0 (2026-12-19)
 
 - Sammelpositionen: Belege laut Bescheid (PDF oder Foto, Texterkennung im Service) auf Unterpositionen aufteilen, mit Prüfseite zum Korrigieren; Schreiben zeigt die Unterpositionen eingerückt unter der Sammelposition
