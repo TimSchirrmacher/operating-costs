@@ -136,6 +136,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.11.0 (2026-12-19)
+
+- Datum und Monat in Eingabefeldern deutsch (TT.MM.JJJJ, MM/JJJJ) mit eigener Kalenderauswahl statt Browser-Datumsfeld
+
 ### 0.10.1 (2026-12-19)
 
 - Ablesungen leiten zur Zählerverwaltung um, wenn sie die Zähler des Objekts führt
