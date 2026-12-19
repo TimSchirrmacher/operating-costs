@@ -849,6 +849,25 @@ pub struct MeterSource {
     pub external: bool,
 }
 
+/// Führt die Zählerverwaltung (Service meters) Zähler für das Objekt? Dann gelten deren
+/// Zähler und Stände statt der eigenen, siehe [`meter_source`].
+pub async fn meters_external(db: &impl GenericClient, property_id: i32) -> Result<bool, AppError> {
+    if !readable(db, "meters", "meters").await? {
+        return Ok(false);
+    }
+    match db
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM meters.meters WHERE property_id = $1)",
+            &[&property_id],
+        )
+        .await
+    {
+        Ok(row) => Ok(row.get(0)),
+        Err(error) if is_missing_access(&error) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Hat die Zählerverwaltung Zähler für das Objekt, gelten deren Zähler und Stände
 /// (abgelesen, zu Stichtagen geschätzt und berechnet), sonst die eigenen. Fehlt die Leserolle
 /// `meters_reader` noch, gelten die eigenen.

@@ -6,6 +6,7 @@ use askama::Template;
 use axum::{
     Form,
     extract::{Multipart, Path, Query, State},
+    response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
 use tokio_postgres::GenericClient;
@@ -136,12 +137,26 @@ async fn view(
     })
 }
 
+/// Führt die Zählerverwaltung die Zähler des Objekts, werden dort abgelesen: die eigenen
+/// Tabellen zählen für die Abrechnung dann nicht.
+async fn elsewhere(
+    db: &impl GenericClient,
+    property_id: i32,
+) -> Result<Option<Response>, AppError> {
+    Ok(model::meters_external(db, property_id)
+        .await?
+        .then(|| Redirect::to(&format!("/zaehler/objekte/{property_id}#ablesen")).into_response()))
+}
+
 pub async fn page(
     State(state): State<Shared>,
     Path(id): Path<i32>,
     Query(query): Query<PageQuery>,
 ) -> PageResult {
     let db = state.db().await?;
+    if let Some(response) = elsewhere(&**db, id).await? {
+        return Ok(response);
+    }
     view(&**db, id, query.hinweis, Vec::new(), query.datum, None).await
 }
 
@@ -219,6 +234,9 @@ pub async fn save(
     Form(fields): Form<Fields>,
 ) -> PageResult {
     let mut db = state.db().await?;
+    if let Some(response) = elsewhere(&**db, property_id).await? {
+        return Ok(response);
+    }
     let units = model::units(&**db, property_id).await?;
     let meters = model::meters(&**db, property_id).await?;
     let date_text = field(&fields, "datum").to_owned();
@@ -292,6 +310,9 @@ pub async fn delete(
     Form(form): Form<DeleteForm>,
 ) -> PageResult {
     let db = state.db().await?;
+    if let Some(response) = elsewhere(&**db, property_id).await? {
+        return Ok(response);
+    }
     let date = match parse_date(&form.datum, "Stichtag") {
         Ok(date) => date,
         Err(message) => {
@@ -368,6 +389,9 @@ pub async fn import(
     multipart: Multipart,
 ) -> PageResult {
     let mut db = state.db().await?;
+    if let Some(response) = elsewhere(&**db, property_id).await? {
+        return Ok(response);
+    }
     let back = format!("{BASE}/objekte/{property_id}/ablesungen");
     let title = "Ablesungen importieren";
     let units = model::units(&**db, property_id).await?;
