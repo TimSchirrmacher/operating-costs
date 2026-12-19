@@ -8,6 +8,7 @@ mod exchange;
 mod filters;
 mod format;
 mod formula;
+mod mail;
 mod migrate;
 mod model;
 mod pages;
@@ -36,6 +37,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_position_categories.sql"),
     include_str!("../migrations/0005_position_billing.sql"),
     include_str!("../migrations/0006_position_groups.sql"),
+    include_str!("../migrations/0007_mail.sql"),
 ];
 
 fn main() -> ExitCode {
@@ -64,6 +66,7 @@ fn run() -> Result<()> {
         let state = web::AppState::new(&config)?;
         state.files.prepare().await?;
         migrate::migrate(&state.pool, "operating_costs", MIGRATIONS).await;
+        mail::spawn(state.clone());
         web::serve(config.port, pages::router(), state).await
     })
 }

@@ -1,0 +1,5 @@
+<div id="versand"{% if !status.mail.pending.is_empty() %} hx-get="/nebenkosten/schreiben/{{ status.id }}/versand" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+{% if !status.sent_text.is_empty() %}<div class="notice mail-sent">{{ status.sent_text }}</div>{% endif %}
+{% for m in status.mail.pending %}<div class="notice"><span class="chip off">wartet</span> Mail an {{ m.to }} liegt seit {{ m.created }} im Postausgang{% if m.attempts > 0 %}. Versuch {{ m.attempts }} fehlgeschlagen: {{ m.error }} – neuer Versuch folgt{% endif %}.</div>{% endfor %}
+{% for m in status.mail.failed %}<div class="errors"><div><span class="chip failed">fehlgeschlagen</span> Mail an {{ m.to }} vom {{ m.created }} wurde nicht verschickt: {{ m.error }}</div></div>{% endfor %}
+</div>

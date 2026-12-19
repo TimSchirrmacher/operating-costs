@@ -58,6 +58,29 @@
 </div>
 </div>
 
+{% include "mail_status.html" %}
+{% if !generated.is_empty() %}
+<details class="panel mail-form"{% if !mail.errors.is_empty() %} open{% endif %}>
+  <summary>Per Mail senden{% if !status.sent_text.is_empty() %} <span class="muted small">(erneut)</span>{% endif %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Die Mail geht über das Postfach (Service mail) raus, mit dem erzeugten PDF als Anhang. Je Adresse entsteht eine eigene Mail. Vorbelegt sind die E-Mail-Adressen der Mieter aus dem Mietvertrag, sonst die des letzten Versands.</span><span>Als verschickt gilt die Abrechnung erst, wenn der Versand geklappt hat. Schlägt er fehl, steht der Fehler hier und im <a href="/mail/">Postfach</a>.</span></span></span></summary>
+  {% if !mail.errors.is_empty() %}<div class="errors">{% for e in mail.errors %}<div>{{ e }}</div>{% endfor %}</div>{% endif %}
+  {% if !mail.notice.is_empty() %}<div class="notice">{{ mail.notice }}</div>{% endif %}
+  {% if stale %}<div class="notice">Das PDF ist veraltet. Bitte erst neu erzeugen, sonst geht der alte Stand raus.</div>{% endif %}
+  {% if mail.ready %}
+  <form class="stack" method="post" action="/nebenkosten/schreiben/{{ id }}/mail">
+    <div class="fields">
+      <label class="wide">An <input name="an" value="{{ mail.form.an }}" required placeholder="name@example.org, weitere durch Komma getrennt"></label>
+      <label class="wide">Betreff <input name="betreff" value="{{ mail.form.betreff }}" maxlength="200" required></label>
+      <label class="wide">Text <textarea name="text" rows="9" required>{{ mail.form.text }}</textarea></label>
+    </div>
+    <div class="actions">
+      <button type="submit">Per Mail senden</button>
+      <span class="muted small">Anhang: {{ mail.attachment }}</span>
+    </div>
+  </form>
+  {% endif %}
+</details>
+{% endif %}
+
 <form class="panel stack" method="post" action="/nebenkosten/schreiben/{{ id }}">
   <fieldset>
     <legend>Brief</legend>

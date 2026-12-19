@@ -873,6 +873,8 @@ pub mod sample {
             file: String::new(),
             generated: None,
             recorded: false,
+            mailed_on: String::new(),
+            mailed_to: String::new(),
         }
     }
 

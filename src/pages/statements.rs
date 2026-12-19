@@ -521,6 +521,11 @@ pub struct PartRow {
     pub generated: String,
     pub stale: bool,
     pub recorded: bool,
+    /// Mailversand: Tag und Adressen des letzten Versands, leer = nicht per Mail verschickt
+    pub mailed_on: String,
+    pub mailed_to: String,
+    pub mail_pending: bool,
+    pub mail_failed: bool,
 }
 
 pub struct MatrixRow {
@@ -620,6 +625,8 @@ pub async fn page(
     let db = state.db().await?;
     let statement = model::statement(&**db, id).await?;
     sync_letters(&state, &**db, &statement, false).await?;
+    // Vor dem Laden abgleichen, damit die Liste den neuesten Mailversand zeigt
+    let mails = crate::mail::summaries(&**db, None).await?;
     let view = View::load(&**db, id).await?;
     let today = model::today(&**db).await?;
     let outcome = &view.outcome;
@@ -769,6 +776,14 @@ pub async fn page(
             generated: letter.and_then(|l| l.generated.clone()).unwrap_or_default(),
             stale,
             recorded: letter.is_some_and(|l| l.recorded),
+            mailed_on: letter.map(|l| l.mailed_on.clone()).unwrap_or_default(),
+            mailed_to: letter.map(|l| l.mailed_to.clone()).unwrap_or_default(),
+            mail_pending: letter
+                .and_then(|l| mails.get(&l.id))
+                .is_some_and(|m| !m.pending.is_empty()),
+            mail_failed: letter
+                .and_then(|l| mails.get(&l.id))
+                .is_some_and(|m| !m.failed.is_empty()),
         });
     }
 

@@ -15,6 +15,7 @@ use crate::{
     calc::Key,
     filters,
     format::euro,
+    mail::{self, MailForm, Summary},
     model::{self, LetterInput, LetterRow},
     statement::{self, Adjustment, View},
     web::{AppError, PageResult, Shared, render},
@@ -66,15 +67,145 @@ struct Page {
     stale: bool,
     can_record: bool,
     recorded: bool,
+    mail: MailView,
+    status: MailStatus,
+}
+
+/// Formular „Per Mail senden“ auf der Seite des Schreibens
+pub struct MailView {
+    /// Rolle mail_client vorhanden
+    ready: bool,
+    /// Hinweis, z. B. Postfach nicht eingerichtet
+    notice: &'static str,
+    form: MailForm,
+    errors: Vec<String>,
+    attachment: String,
+}
+
+/// Stand des Mailversands, lädt sich neu, solange eine Mail wartet
+pub struct MailStatus {
+    id: i32,
+    mail: Summary,
+    /// „per Mail verschickt am … an …“, leer = nicht verschickt
+    sent_text: String,
+}
+
+#[derive(Template)]
+#[template(path = "mail_status_part.html")]
+struct MailStatusPart {
+    status: MailStatus,
+}
+
+async fn mail_status_of(
+    db: &impl tokio_postgres::GenericClient,
+    letter: &LetterRow,
+) -> Result<MailStatus, AppError> {
+    let mail = mail::summaries(db, Some(letter.id))
+        .await?
+        .remove(&letter.id)
+        .unwrap_or_default();
+    let sent_text = if mail.is_sent() {
+        mail.sent_text()
+    } else if !letter.mailed_on.is_empty() {
+        format!(
+            "per Mail verschickt am {} an {}",
+            letter.mailed_on, letter.mailed_to
+        )
+    } else {
+        String::new()
+    };
+    Ok(MailStatus {
+        id: letter.id,
+        mail,
+        sent_text,
+    })
+}
+
+/// Dateiname des PDF im Anhang, wie beim Herunterladen
+fn attachment_name(file: &str) -> String {
+    format!("{}.pdf", file.rsplit('/').next().unwrap_or("abrechnung"))
+}
+
+/// Formular und Stand des Mailversands. `form` mit Eingaben nach einem Fehler, sonst vorbelegt.
+async fn mail_parts(
+    db: &impl tokio_postgres::GenericClient,
+    view: &View,
+    letter: &LetterRow,
+    form: Option<MailForm>,
+    errors: Vec<String>,
+) -> Result<(MailView, MailStatus), AppError> {
+    let access = mail::access(db).await?;
+    let ready = matches!(access, mail::Access::Ready { .. });
+    let notice = match access {
+        mail::Access::Missing => mail::NO_MAIL,
+        mail::Access::Ready { configured: false } => mail::NOT_CONFIGURED,
+        mail::Access::Ready { configured: true } => "",
+    };
+    let form = match form {
+        Some(form) => form,
+        None => {
+            let sender = model::sender(db).await?;
+            let to = mail::default_recipients(db, letter.contract_id).await?;
+            let unit = view
+                .outcome
+                .part(letter.contract_id)
+                .map(|p| view.unit_name(p.unit_id))
+                .unwrap_or_default();
+            let unit = [unit, view.property.name.clone()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            mail::draft(
+                &mail::Letter {
+                    greeting: &letter.inputs.anrede,
+                    language: view.language(letter),
+                    period: view.statement.period(),
+                    unit,
+                },
+                &sender,
+                &to,
+            )
+        }
+    };
+    let status = mail_status_of(db, letter).await?;
+    Ok((
+        MailView {
+            ready,
+            notice,
+            form,
+            errors,
+            attachment: if letter.file.is_empty() {
+                String::new()
+            } else {
+                attachment_name(&letter.file)
+            },
+        },
+        status,
+    ))
 }
 
 /// Seite eines Schreibens mit zusätzlichen Meldungen, z. B. vom Erzeugen
-fn page_for(
+async fn page_for(
+    db: &impl tokio_postgres::GenericClient,
     view: &View,
     letter: &LetterRow,
     notice: String,
     extra_errors: Vec<String>,
 ) -> PageResult {
+    page_with_mail(db, view, letter, notice, extra_errors, None, Vec::new()).await
+}
+
+async fn page_with_mail(
+    db: &impl tokio_postgres::GenericClient,
+    view: &View,
+    letter: &LetterRow,
+    notice: String,
+    extra_errors: Vec<String>,
+    mail_form: Option<MailForm>,
+    mail_errors: Vec<String>,
+) -> PageResult {
+    let (mail, status) = mail_parts(db, view, letter, mail_form, mail_errors).await?;
     let tenant = view
         .contract(letter.contract_id)
         .map_or(letter.tenant.clone(), |c| c.tenant().to_owned());
@@ -253,6 +384,8 @@ fn page_for(
             && letter.new_from.is_some()
             && !letter.recorded,
         recorded: letter.recorded,
+        mail,
+        status,
     })
 }
 
@@ -278,7 +411,106 @@ pub async fn page(
 ) -> PageResult {
     let db = state.db().await?;
     let (view, letter) = load(&**db, id).await?;
-    page_for(&view, &letter, query.hinweis, Vec::new())
+    page_for(&**db, &view, &letter, query.hinweis, Vec::new()).await
+}
+
+/// Nur der Stand des Versands, für das Nachladen per htmx
+pub async fn mail_status(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+    let db = state.db().await?;
+    let letter = model::letter(&**db, id).await?;
+    render(&MailStatusPart {
+        status: mail_status_of(&**db, &letter).await?,
+    })
+}
+
+/// Größtes PDF im Anhang; viele Mailserver nehmen um 10 MB an
+const MAIL_LIMIT: usize = 8 * 1024 * 1024;
+
+/// „Per Mail senden“: legt je Adresse eine Nachricht mit dem PDF im Postausgang von mail an.
+/// Als verschickt gilt das Schreiben erst, wenn mail sie verschickt hat.
+pub async fn send_mail(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<MailForm>,
+) -> PageResult {
+    let mut errors = Vec::new();
+    let addresses = match mail::addresses(&form.an) {
+        Ok(list) => list,
+        Err(message) => {
+            errors.push(message);
+            Vec::new()
+        }
+    };
+    let subject = form.betreff.trim().to_owned();
+    if subject.is_empty() {
+        errors.push("Bitte einen Betreff angeben.".into());
+    } else if subject.chars().any(char::is_control) {
+        errors.push("Der Betreff darf keinen Zeilenumbruch enthalten.".into());
+    }
+    let body = form.text.replace("\r\n", "\n");
+    if body.trim().is_empty() {
+        errors.push("Bitte einen Begleittext angeben.".into());
+    }
+    let mut db = state.db().await?;
+    let (view, letter) = load(&**db, id).await?;
+    if matches!(mail::access(&**db).await?, mail::Access::Missing) {
+        errors.push(mail::NO_MAIL.into());
+    }
+    let pdf = if letter.file.is_empty() {
+        None
+    } else {
+        state.files.read(&letter.file, "pdf").await?
+    };
+    match &pdf {
+        None => errors.push("Das PDF fehlt. Erst „Erzeugen“, dann senden.".into()),
+        Some(data) if data.len() > MAIL_LIMIT => errors.push(format!(
+            "Das PDF ist mit {} MB zu groß für eine Mail.",
+            data.len().div_ceil(1024 * 1024)
+        )),
+        Some(_) => {}
+    }
+    if !errors.is_empty() {
+        return page_with_mail(
+            &**db,
+            &view,
+            &letter,
+            String::new(),
+            Vec::new(),
+            Some(form),
+            errors,
+        )
+        .await;
+    }
+    let names = mail::tenant_emails(&**db, letter.contract_id).await?;
+    let to: Vec<(String, String)> = addresses
+        .iter()
+        .map(|address| {
+            let name = names
+                .iter()
+                .find(|(a, _)| a.eq_ignore_ascii_case(address))
+                .map(|(_, name)| name.clone())
+                .unwrap_or_default();
+            (address.clone(), name)
+        })
+        .collect();
+    mail::queue(
+        &mut db,
+        id,
+        &to,
+        &subject,
+        &body,
+        &attachment_name(&letter.file),
+        pdf.as_deref().unwrap_or_default(),
+    )
+    .await?;
+    Ok(redirect_with(
+        &format!("{BASE}/schreiben/{id}"),
+        &format!(
+            "Mail an {} liegt im Postausgang und geht in der nächsten Minute raus. \
+             Als verschickt gilt das Schreiben, sobald der Versand geklappt hat.",
+            addresses.join(", ")
+        ),
+    ))
 }
 
 fn inputs_from(fields: &Fields, view: &View, previous: &LetterInput) -> LetterInput {
@@ -349,7 +581,7 @@ pub async fn save(
             let (view, letter) = load(&**db, id).await?;
             let mut shown = vec!["Nicht erzeugt.".to_owned()];
             shown.extend(errors);
-            page_for(&view, &letter, String::new(), shown)
+            page_for(&**db, &view, &letter, String::new(), shown).await
         }
     }
 }
@@ -421,11 +653,13 @@ pub async fn record(State(state): State<Shared>, Path(id): Path<i32>) -> PageRes
     let (view, letter) = load(&**db, id).await?;
     let (Some(new), Some(from)) = (letter.new_prepayment, letter.new_from) else {
         return page_for(
+            &**db,
             &view,
             &letter,
             String::new(),
             vec!["Das erzeugte Schreiben enthält keine neue Vorauszahlung.".into()],
-        );
+        )
+        .await;
     };
     let old = view
         .contract(letter.contract_id)
@@ -449,7 +683,7 @@ pub async fn record(State(state): State<Shared>, Path(id): Path<i32>) -> PageRes
         }
         Err(message) => {
             drop(tx);
-            page_for(&view, &letter, String::new(), vec![message])
+            page_for(&**db, &view, &letter, String::new(), vec![message]).await
         }
     }
 }

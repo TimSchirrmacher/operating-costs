@@ -1520,12 +1520,16 @@ pub struct LetterRow {
     /// "10.07.2026 14:03"
     pub generated: Option<String>,
     pub recorded: bool,
+    /// Zuletzt per Mail verschickt am (TT.MM.JJJJ, leer = nie) an
+    pub mailed_on: String,
+    pub mailed_to: String,
 }
 
 const LETTER_COLUMNS: &str = "id, statement_id, contract_id, inputs, context, tenant,
     round(new_prepayment * 100)::bigint,
     to_char(new_prepayment_from, 'YYYY-MM-DD'), file,
-    to_char(generated_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY HH24:MI'), recorded";
+    to_char(generated_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY HH24:MI'), recorded,
+    coalesce(to_char(mailed_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY'), ''), mailed_to";
 
 fn letter_from(row: &Row) -> LetterRow {
     LetterRow {
@@ -1540,6 +1544,8 @@ fn letter_from(row: &Row) -> LetterRow {
         file: row.get(8),
         generated: row.get(9),
         recorded: row.get(10),
+        mailed_on: row.get(11),
+        mailed_to: row.get(12),
     }
 }
 

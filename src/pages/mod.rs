@@ -185,6 +185,11 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/schreiben/{id}/hinterlegen",
             post(letters::record),
         )
+        .route("/nebenkosten/schreiben/{id}/mail", post(letters::send_mail))
+        .route(
+            "/nebenkosten/schreiben/{id}/versand",
+            get(letters::mail_status),
+        )
         .route("/nebenkosten/vorlagen", get(templates::page))
         .route(
             "/nebenkosten/vorlagen/{name}",
