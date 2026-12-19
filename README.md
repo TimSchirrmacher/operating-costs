@@ -137,6 +137,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.12.0 (2026-12-19)
+
+- Abrechnung per Mail senden: PDF als Anhang über mail, Empfänger aus dem Mietvertrag, Betreff und Text änderbar; „per Mail verschickt am … an …“ beim Schreiben und in der Mieterliste, Fehler sichtbar
+
 ### 0.11.0 (2026-12-19)
 
 - Datum und Monat in Eingabefeldern deutsch (TT.MM.JJJJ, MM/JJJJ) mit eigener Kalenderauswahl statt Browser-Datumsfeld
