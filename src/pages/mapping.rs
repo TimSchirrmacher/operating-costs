@@ -260,6 +260,7 @@ mod tests {
             sort: 100,
             note: String::new(),
             billing: crate::period::Billing::Yearly,
+            parent_id: None,
         }
     }
 

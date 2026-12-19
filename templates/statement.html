@@ -144,8 +144,8 @@
     <thead><tr><th>Position</th><th>Schlüssel</th><th class="num">Gesamt</th><th class="num">Menge</th><th class="num">Mieter</th><th class="num">Leerstand</th></tr></thead>
     <tbody>
     {% for t in totals %}
-      <tr>
-        <td>{{ t.name }}</td>
+      <tr{% if t.header %} class="group"{% endif %}>
+        <td{% if t.sub %} class="sub"{% endif %}>{{ t.name }}</td>
         <td>{{ t.key }}</td>
         <td class="num">{{ t.cost }}</td>
         <td class="num">{{ t.quantity }}{% if !t.check.is_empty() %}<div class="small muted">{{ t.check }}</div>{% endif %}</td>

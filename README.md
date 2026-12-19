@@ -11,6 +11,9 @@ Ablauf je Objekt:
 4. **Abrechnung** für einen Zeitraum von höchstens zwölf Monaten anlegen, die Einheiten wählen. Für jedes Mietverhältnis darin entsteht ein Schreiben; Empfänger und Anrede kommen aus dem letzten Schreiben an diese Mieter (auch aus [rent-letters](https://github.com/TimSchirrmacher/rent-letters)), die Anrede nur bei gleicher Sprache. Die Sprache (Deutsch oder Englisch) kommt aus dem Mietverhältnis in rent-check und lässt sich je Schreiben ändern; englische Schreiben nutzen die englischen Texte der Abrechnung (Zahlungshinweise, Hinweis, Gruß, mit englischen Vorgaben). Einzelbeträge wie Heizkosten laut Heizkostenabrechnung werden in einer Tabelle für alle Mieter eingetragen.
 5. **Schreiben erzeugen**, einzeln oder alle auf einmal, und als ein PDF drucken. Die Seite der Abrechnung zeigt Ergebnis je Mieter, Verteilung je Position, Leerstand, Fehlendes und veraltete Schreiben.
 
+**Sammelpositionen** für Rechnungen, die mehrere Kostenarten enthalten, etwa die Grundbesitzabgaben (Grundsteuer, Schmutz- und Niederschlagswasser, Abfall, Straßenreinigung): Die Belege, also die Abschläge, gehören zur Sammelposition; ihre Unterpositionen (Feld „Teil von“) haben eigenen Schlüssel und eigene Betriebskostenart. Auf der Seite der Sammelposition einen **Bescheid** als PDF oder Foto (JPEG, PNG, WebP; HEIC bitte als JPEG) hochladen: der Service liest die Beträge der Komponenten (Text aus dem PDF, sonst Texterkennung mit [ocrs](https://github.com/robertknight/ocrs), Modelle in [modelle/](modelle), läuft im Service ohne Netz) und schlägt je Komponente eine Unterposition vor, nach dem vorigen Bescheid, nach Stichwörtern (Grundsteuer, Schmutzwasser, Niederschlag, Abfall/Behälter, Straßenreinigung) oder als neue Unterposition. Daneben steht das Bild des Bescheids; Bezeichnungen, Beträge und Zuordnungen lassen sich korrigieren, die Summe wird mit dem Gesamtbetrag des Bescheids verglichen. Komponenten ohne Unterposition (Mahngebühren, nicht umlegbare Kosten) werden nicht umgelegt. Erst „Speichern“ legt neue Unterpositionen an und macht den Bescheid wirksam, vorher ist er ein Entwurf. Mehrere Komponenten können zur selben Unterposition gehören (zwei Abfallbehälter).
+Jeder Beleg der Sammelposition wird im Verhältnis der Beträge auf die Unterpositionen aufgeteilt (Cent-genau, die Teile ergeben den Beleg). Es gilt der Bescheid mit dem letzten „gilt ab“ bis zum Beginn des Belegs, vor dem ersten Bescheid der erste; reicht ein Beleg über den Beginn eines neuen Bescheids, wird er nach Tagen geteilt. Im Schreiben steht die Sammelposition als Überschrift mit Gesamtbetrag, die Unterpositionen eingerückt darunter. Ohne Bescheid oder nur mit einem Entwurf meldet die Abrechnung einen Fehler; hat eine Unterposition zusätzlich eigene Belege, eine Warnung.
+
 
 Aufgeteilte Umsätze aus [receipts](https://github.com/TimSchirrmacher/receipts) werden je Teil als Beleg vorgeschlagen, jeder in der Kategorie seines Teils (Schlüssel `123-2` = zweiter Teil von Umsatz 123). Ist ein Umsatz schon im Ganzen Beleg, werden seine Teile nicht mehr vorgeschlagen. Ohne Rolle `receipts_reader` bleibt es bei ganzen Umsätzen.
 ## Rechnung
@@ -37,6 +40,8 @@ Datenverzeichnis `/data`, im Stack `/mnt/portainer/immobilien/nebenkosten` auf d
 abrechnungen/2026/0007_2026-07-10_Betriebskosten_Mustermann.pdf
 abrechnungen/2026/0007_2026-07-10_Betriebskosten_Mustermann.tex
 vorlagen/abrechnung.tex     eigene Vorlage, falls hochgeladen
+bescheide/00003.pdf         hochgeladener Bescheid
+bescheide/00003-vorschau.jpg  Bild daraus für die Seite zum Prüfen
 ```
 
 Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Container `letters-init`. Die Daten jedes erzeugten Schreibens stehen zusätzlich in der Datenbank; daraus entsteht das Gesamt-PDF.
@@ -56,6 +61,9 @@ Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Contain
              "betrag": "702,64", "rechnung": "(237*2,11+156,6)*1,07"}],
  "zaehler": [{"einheit": "Wohnung 1", "zaehlerart": "Wasser", "zaehler": "Bad",
               "staende": [{"datum": "2025-06-14", "stand": "3573"}]}],
+ "bescheide": [{"position": "Grundbesitzabgaben", "titel": "Abgabenbescheid 2025", "von": "2025-01-01",
+                "gesamt": "1012,50", "anteile": [{"bezeichnung": "Grundsteuer B", "betrag": "380,00",
+                "position": "Grundsteuer"}, {"bezeichnung": "Mahngebühr", "betrag": "5", "position": ""}]}],
  "mietverhaeltnisse": [{"einheit": "Wohnung 1", "mieter": "Erika Muster", "von": "2025-06-01",
                         "bis": "2026-05-31", "empfaenger": "Erika Muster\nMusterstr. 1\n12345 Musterstadt",
                         "anrede": "Hallo Frau Muster,", "vorauszahlungen": "12*200",
@@ -64,6 +72,8 @@ Der Service läuft als User 65532; Schreibrechte setzt im Stack der Init-Contain
                         "von": "2025-06-01", "bis": "2025-07-31",
                         "einzelbetraege": {"Heizungskosten": "41,29"}}]}
 ```
+
+Unterpositionen haben in `positionen` das Feld `"teil_von": "Grundbesitzabgaben"`; `bescheide` enthält die gespeicherten Bescheide ohne Datei (gleicher Titel und Beginn werden übersprungen).
 
 `werkzeuge/excel-abrechnung.py` macht eine solche Datei aus der bisherigen Excel-Tabelle (Blätter Objekt, Ausgaben, Wasserzählerstände, Individuell, Seriendruck), mit Rechnungen statt gerundeter Beträge und nur den abgelesenen Ständen:
 
@@ -91,7 +101,8 @@ Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
 | `brief.objekt.name`, `.anschrift` | Objekt |
 | `brief.zeitraum.von`, `.bis`, `.tage` | Abrechnungszeitraum |
 | `brief.mietzeit.von`, `.bis`, `.tage`, `.anteilig` | Mietzeit darin |
-| `brief.posten` | Liste: `name`, `art` (`area`, `units`, `consumption`, `direct`), `schluessel`, `zeitanteilig`, `menge_gesamt`, `menge_anteil`, `mengeneinheit`, `gesamt`, `anteil`, `belege` |
+| `brief.posten` | Liste: `name`, `art` (`area`, `units`, `consumption`, `direct`), `schluessel`, `zeitanteilig`, `menge_gesamt`, `menge_anteil`, `mengeneinheit`, `gesamt`, `anteil`, `belege`; bei Unterpositionen `gruppe` (Name der Sammelposition), bei der ersten dazu `gruppe_anfang`, `gruppe_gesamt`, `gruppe_anteil` |
+| `brief.gruppen` | Namen der Sammelpositionen im Schreiben, für die Erläuterung |
 | `posten.belege` | Liste: `text`, `von`, `bis`, `betrag`, `tage`, `tage_gesamt`, `im_zeitraum` |
 | `brief.schluessel_arten` | vorkommende Arten, für die Erläuterung |
 | `brief.kosten`, `.ergebnis`, `.betrag`, `.nachzahlung`, `.guthaben`, `.zahlung` | Ergebnis; `betrag` ohne Vorzeichen, `zahlung` der Text dazu |
@@ -101,7 +112,7 @@ Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
 
 ## Datenbank
 
-Schema `operating_costs`, siehe [migrations/](migrations): Kostenpositionen, ihre Kategorien (`position_categories`, Migration 0004, ersetzt die Spalte `positions.category_id`), Abrechnungsart `positions.billing` (Migration 0005), Belege, ignorierte Umsätze, Zähler, Ablesungen, Abrechnungen mit eigenen Mietzeiten und Einzelbeträgen des Leerstands, Schreiben (Eingaben und Daten beim Erzeugen). Gelesen wird über die Rollen `properties_reader` (Objekte, Einheiten, Flächen), `rent_check_reader` (Mietverhältnisse, Sollmieten), `rules_reader` (Kategorien), `bank_reader` und `categorization_reader` (Umsätze), `rent_letters_reader` (Absender, frühere Empfänger). Neue Vorauszahlungen schreibt der Service über `rent_check_amounts_writer`, Zähler und Stände aus dem Import einer Abrechnung über `meters_writer` (gelesen über `meters_reader`). Alle Rollen richtet db-init in immobilien-stack ein; fehlt eine, erklärt die Seite, was nicht lesbar ist.
+Schema `operating_costs`, siehe [migrations/](migrations): Kostenpositionen, ihre Kategorien (`position_categories`, Migration 0004, ersetzt die Spalte `positions.category_id`), Abrechnungsart `positions.billing` (Migration 0005), Sammelpositionen `positions.parent_id` mit Bescheiden `splits` und ihren Komponenten `split_shares` (Migration 0006), Belege, ignorierte Umsätze, Zähler, Ablesungen, Abrechnungen mit eigenen Mietzeiten und Einzelbeträgen des Leerstands, Schreiben (Eingaben und Daten beim Erzeugen). Gelesen wird über die Rollen `properties_reader` (Objekte, Einheiten, Flächen), `rent_check_reader` (Mietverhältnisse, Sollmieten), `rules_reader` (Kategorien), `bank_reader` und `categorization_reader` (Umsätze), `rent_letters_reader` (Absender, frühere Empfänger). Neue Vorauszahlungen schreibt der Service über `rent_check_amounts_writer`, Zähler und Stände aus dem Import einer Abrechnung über `meters_writer` (gelesen über `meters_reader`). Alle Rollen richtet db-init in immobilien-stack ein; fehlt eine, erklärt die Seite, was nicht lesbar ist.
 
 ## Konfiguration
 

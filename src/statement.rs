@@ -2,7 +2,7 @@
 //! Vorlage aufbereitet. Dazu das Erzeugen der Schreiben und das Eintragen einer neuen
 //! Vorauszahlung in die Eingangskontrolle.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tokio_postgres::GenericClient;
@@ -13,9 +13,10 @@ use crate::{
     format::{euro, euro_en},
     formula,
     model::{
-        self, ContractRow, CostRow, LetterRow, MeterRow, PositionRow, Property, Sender, Statement,
-        TenancyRow, UnitRow, is_missing_access,
+        self, ContractRow, CostRow, LetterRow, MeterRow, PositionRow, Property, Sender, SplitRow,
+        Statement, TenancyRow, UnitRow, is_missing_access,
     },
+    split::{self, Expansion, Piece},
     store::Store,
     web::{AppError, Shared},
 };
@@ -39,8 +40,15 @@ pub struct View {
     pub contracts: Vec<ContractRow>,
     /// Abweichende Mietzeiten und Mietverhältnisse nur dieser Abrechnung
     pub tenancies: Vec<TenancyRow>,
+    /// Unterpositionen direkt nach ihrer Sammelposition
     pub positions: Vec<PositionRow>,
     pub costs: Vec<CostRow>,
+    /// Bescheide der Sammelpositionen
+    pub splits: Vec<SplitRow>,
+    /// Sammelpositionen: werden nicht selbst verteilt, ihre Belege laut Bescheid aufgeteilt
+    pub groups: BTreeSet<i32>,
+    /// Belege der Rechnung mit den Anteilen der Unterpositionen
+    pub expansion: Expansion,
     pub letters: Vec<LetterRow>,
     pub sender: Sender,
     pub outcome: Outcome,
@@ -57,6 +65,7 @@ pub struct Data {
     pub tenancies: Vec<TenancyRow>,
     pub positions: Vec<PositionRow>,
     pub costs: Vec<CostRow>,
+    pub splits: Vec<SplitRow>,
     pub meters: Vec<MeterRow>,
     pub readings: Vec<calc::Reading>,
     pub letters: Vec<LetterRow>,
@@ -75,6 +84,7 @@ impl View {
             tenancies,
             positions: model::positions(db, property.id).await?,
             costs: model::costs(db, property.id).await?,
+            splits: model::splits(db, property.id).await?,
             meters: source.meters,
             readings: source.readings,
             letters: model::letters(db, statement.id).await?,
@@ -92,12 +102,18 @@ impl View {
             &data.tenancies,
             &data.statement.unit_ids,
         );
+        order_positions(&mut data.positions);
+        let groups = model::groups(&data.positions);
         let mut input_errors: BTreeMap<i32, Vec<String>> = BTreeMap::new();
         let mut direct = BTreeMap::new();
         let mut prepayment_override = BTreeMap::new();
         for letter in &data.letters {
             let mut errors = Vec::new();
-            for position in data.positions.iter().filter(|p| p.key == Key::Direct) {
+            for position in data
+                .positions
+                .iter()
+                .filter(|p| p.key == Key::Direct && !groups.contains(&p.id))
+            {
                 let text = letter
                     .inputs
                     .direkt
@@ -129,7 +145,11 @@ impl View {
             let Some((unit_id, from)) = model::parse_vacancy_key(key) else {
                 continue;
             };
-            for position in data.positions.iter().filter(|p| p.key == Key::Direct) {
+            for position in data
+                .positions
+                .iter()
+                .filter(|p| p.key == Key::Direct && !groups.contains(&p.id))
+            {
                 let text = values
                     .get(&position.id.to_string())
                     .map_or("", String::as_str);
@@ -151,8 +171,16 @@ impl View {
             .collect();
         let contracts: Vec<calc::Contract> =
             data.contracts.iter().map(|c| c.calc.clone()).collect();
-        let positions: Vec<calc::Position> = data.positions.iter().map(PositionRow::calc).collect();
+        let positions: Vec<calc::Position> = data
+            .positions
+            .iter()
+            .filter(|p| !groups.contains(&p.id))
+            .map(PositionRow::calc)
+            .collect();
         let costs: Vec<calc::Cost> = data.costs.iter().map(CostRow::calc).collect();
+        let bescheide: Vec<split::Bescheid> =
+            data.splits.iter().filter_map(SplitRow::calc).collect();
+        let expansion = split::expand(&costs, &groups, &bescheide);
         let meters: Vec<calc::Meter> = data.meters.iter().map(MeterRow::calc).collect();
         let mut outcome = calc::calculate(&calc::Input {
             from: data.statement.from,
@@ -160,7 +188,7 @@ impl View {
             units: &included,
             contracts: &contracts,
             positions: &positions,
-            costs: &costs,
+            costs: &expansion.costs,
             meters: &meters,
             readings: &data.readings,
             direct: &direct,
@@ -168,6 +196,11 @@ impl View {
             prepayment_override: &prepayment_override,
         });
         outcome.errors.extend(vacancy_errors);
+        let (errors, warnings) = group_checks(&data, &groups, &expansion);
+        outcome.errors.extend(errors);
+        outcome.warnings.extend(warnings);
+        outcome.warnings.sort();
+        outcome.warnings.dedup();
         Self {
             property: data.property,
             units: data.units,
@@ -176,10 +209,91 @@ impl View {
             tenancies: data.tenancies,
             positions: data.positions,
             costs: data.costs,
+            splits: data.splits,
+            groups,
+            expansion,
             letters: data.letters,
             sender: data.sender,
             outcome,
             input_errors,
+        }
+    }
+
+    pub fn position(&self, id: i32) -> Option<&PositionRow> {
+        self.positions.iter().find(|p| p.id == id)
+    }
+
+    /// Sammelposition einer Unterposition
+    pub fn group_of(&self, position: &PositionRow) -> Option<&PositionRow> {
+        position
+            .parent_id
+            .filter(|id| self.groups.contains(id))
+            .and_then(|id| self.position(id))
+    }
+
+    /// Unterpositionen einer Sammelposition
+    pub fn children(&self, group_id: i32) -> impl Iterator<Item = &PositionRow> {
+        self.positions
+            .iter()
+            .filter(move |p| p.parent_id == Some(group_id))
+    }
+
+    /// Nicht umgelegter Teil der Belege einer Sammelposition im Zeitraum: Komponenten ohne
+    /// Unterposition
+    pub fn unallocated(&self, group_id: i32) -> i64 {
+        let period = (self.statement.from, self.statement.to);
+        let micro: i128 = self
+            .expansion
+            .unallocated
+            .iter()
+            .filter(|piece| {
+                self.costs
+                    .iter()
+                    .any(|c| c.id == piece.cost_id && c.position_id == group_id)
+            })
+            .map(|piece| {
+                let inside = i128::from(calc::prorate(1, (piece.from, piece.to), period).0);
+                let days = i128::from(piece.from.days_until(piece.to) + 1);
+                piece.micro * inside / days
+            })
+            .sum();
+        i64::try_from((micro + calc::MICRO / 2).div_euclid(calc::MICRO)).unwrap_or(0)
+    }
+
+    /// Beleg zu einem Anteil der Rechnung: ein eigener oder der Anteil an einem Beleg der
+    /// Sammelposition
+    pub fn receipt(&self, cost_id: i32) -> Option<(&CostRow, Option<&Piece>)> {
+        match self.expansion.pieces.get(&cost_id) {
+            Some(piece) => Some((
+                self.costs.iter().find(|c| c.id == piece.cost_id)?,
+                Some(piece),
+            )),
+            None => Some((self.costs.iter().find(|c| c.id == cost_id)?, None)),
+        }
+    }
+
+    /// Text eines Belegs im Schreiben; beim Anteil an einem Beleg der Sammelposition mit dem
+    /// Bescheid
+    pub fn receipt_text(&self, cost: &CostRow, piece: Option<&Piece>, language: &str) -> String {
+        let Some(piece) = piece else {
+            return cost.note.clone();
+        };
+        let origin = if cost.note.trim().is_empty() {
+            self.position(cost.position_id)
+                .map_or_else(String::new, |p| p.name.clone())
+        } else {
+            cost.note.trim().to_owned()
+        };
+        let title = self
+            .splits
+            .iter()
+            .find(|s| s.id == piece.bescheid_id)
+            .map_or("", |s| s.title.trim());
+        match (language, title.is_empty()) {
+            ("en", true) => format!("{origin}, share per assessment notice"),
+            ("en", false) => format!("{origin}, share per {title}"),
+            (_, true) => format!("{origin}, Anteil laut Bescheid"),
+            (_, false) => format!("{origin}, Anteil laut {title}"),
         }
     }
 
@@ -316,6 +430,7 @@ impl View {
         let language = self.language(letter);
         let mut posten = Vec::new();
         let mut kinds: Vec<&str> = Vec::new();
+        let mut started = BTreeSet::new();
         for position in &self.positions {
             let (Some(total), Some(line)) =
                 (self.outcome.total(position.id), part.line(position.id))
@@ -329,19 +444,41 @@ impl View {
                 .prorated
                 .iter()
                 .filter_map(|prorated| {
-                    let cost = self.costs.iter().find(|c| c.id == prorated.cost_id)?;
+                    let (cost, piece) = self.receipt(prorated.cost_id)?;
+                    let (from, to, amount) = match piece {
+                        Some(piece) => (
+                            piece.from,
+                            piece.to,
+                            i64::try_from((piece.micro + calc::MICRO / 2).div_euclid(calc::MICRO))
+                                .unwrap_or(0),
+                        ),
+                        None => (cost.from, cost.to, cost.amount),
+                    };
                     Some(json!({
-                        "text": cost.note,
-                        "von": cost.from.iso(),
-                        "bis": cost.to.iso(),
-                        "betrag": cost.amount,
+                        "text": self.receipt_text(cost, piece, language),
+                        "von": from.iso(),
+                        "bis": to.iso(),
+                        "betrag": amount,
                         "tage": prorated.days,
                         "tage_gesamt": prorated.service_days,
                         "im_zeitraum": prorated.amount,
                     }))
                 })
                 .collect();
+            // Sammelposition: Überschrift vor der ersten Unterposition, mit der Summe aller
+            let group = self.group_of(position).map(|group| {
+                let (mut cost, mut share) = (0, 0);
+                for child in self.children(group.id) {
+                    cost += self.outcome.total(child.id).map_or(0, calc::Total::billed);
+                    share += part.line(child.id).map_or(0, |l| l.share);
+                }
+                (group.name.as_str(), started.insert(group.id), cost, share)
+            });
             posten.push(json!({
+                "gruppe": group.map(|g| g.0),
+                "gruppe_anfang": group.is_some_and(|g| g.1),
+                "gruppe_gesamt": group.map(|g| g.2),
+                "gruppe_anteil": group.map(|g| g.3),
                 "name": position.name,
                 "art": position.key.code(),
                 "schluessel": position.key_text_in(language),
@@ -417,6 +554,11 @@ impl View {
                 "anteilig": part.is_partial(self.outcome.days),
             },
             "posten": posten,
+            "gruppen": started
+                .iter()
+                .filter_map(|id| self.position(*id))
+                .map(|group| group.name.clone())
+                .collect::<Vec<_>>(),
             "schluessel_arten": kinds,
             "kosten": part.cost,
             "vorauszahlungen": {
@@ -435,6 +577,76 @@ impl View {
             "einzelbelege": self.statement.settings.einzelbelege == "ja",
         }))
     }
+}
+
+/// Unterpositionen direkt nach ihrer Sammelposition, sonst nach Reihenfolge und Name
+fn order_positions(positions: &mut [PositionRow]) {
+    let lookup: BTreeMap<i32, (i32, String)> = positions
+        .iter()
+        .map(|p| (p.id, (p.sort, p.name.clone())))
+        .collect();
+    positions.sort_by_cached_key(|p| {
+        let group = p.parent_id.and_then(|id| lookup.get(&id));
+        let (sort, name) = group.cloned().unwrap_or((p.sort, p.name.clone()));
+        (sort, name, group.is_some(), p.sort, p.name.clone())
+    });
+}
+
+/// Fehler und Hinweise zu Sammelpositionen: Belege ohne Bescheid, Unterpositionen mit eigenen
+/// Belegen und Anteilen im selben Zeitraum
+fn group_checks(
+    data: &Data,
+    groups: &BTreeSet<i32>,
+    expansion: &Expansion,
+) -> (Vec<String>, Vec<String>) {
+    let period = (data.statement.from, data.statement.to);
+    let inside = |from: Date, to: Date| calc::prorate(1, (from, to), period).0 > 0;
+    let name = |id: i32| {
+        data.positions
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(String::new, |p| p.name.clone())
+    };
+    let mut errors = BTreeSet::new();
+    for cost in expansion.missing.iter().filter(|c| inside(c.from, c.to)) {
+        let draft = data
+            .splits
+            .iter()
+            .any(|s| s.position_id == cost.position_id && s.draft.is_some());
+        errors.insert(format!(
+            "{}: Die Belege lassen sich nicht auf die Unterpositionen aufteilen, es gibt {}. \
+             Bitte bei der Kostenposition den Bescheid hochladen oder eintragen und speichern.",
+            name(cost.position_id),
+            if draft {
+                "nur einen noch nicht gespeicherten Entwurf eines Bescheids"
+            } else {
+                "keinen Bescheid"
+            }
+        ));
+    }
+    let mut warnings = Vec::new();
+    for child in data.positions.iter().filter(|p| p.parent_id.is_some()) {
+        let Some(group) = child.parent_id.filter(|id| groups.contains(id)) else {
+            continue;
+        };
+        let own = data
+            .costs
+            .iter()
+            .any(|c| c.position_id == child.id && inside(c.from, c.to));
+        let shared = expansion
+            .pieces
+            .values()
+            .any(|p| p.position_id == Some(child.id) && inside(p.from, p.to));
+        if own && shared {
+            warnings.push(format!(
+                "{}: Es gibt eigene Belege und einen Anteil an {} im Zeitraum. Bitte prüfen, ob \
+                 Kosten doppelt zählen.",
+                child.name,
+                name(group)
+            ));
+        }
+    }
+    (errors.into_iter().collect(), warnings)
 }
 
 /// Daten der Vorlage rahmen.tex für ein oder mehrere Schreiben
@@ -636,6 +848,7 @@ pub mod sample {
             sort: id,
             note: String::new(),
             billing: crate::period::Billing::Yearly,
+            parent_id: None,
         }
     }
 
@@ -751,12 +964,54 @@ pub mod sample {
                 position(2, "Wasser", Key::Consumption, 2),
                 position(3, "Grundsteuer", Key::Area, 1),
                 position(4, "Müll", Key::Units, 8),
+                // Sammelposition mit zwei Unterpositionen, aufgeteilt laut Bescheid
+                position(5, "Grundbesitzabgaben", Key::Area, 1),
+                PositionRow {
+                    parent_id: Some(5),
+                    ..position(6, "Straßenreinigung", Key::Area, 8)
+                },
+                PositionRow {
+                    parent_id: Some(5),
+                    ..position(7, "Niederschlagswasser", Key::Area, 3)
+                },
             ],
             costs: vec![
                 cost(1, 2, 70_264, "2025-06-01", "2026-05-31"),
                 cost(2, 3, 87_572, "2025-01-01", "2026-12-31"),
                 cost(3, 4, 46_152, "2025-06-01", "2026-05-31"),
+                cost(4, 5, 3_000, "2025-06-01", "2025-11-30"),
+                cost(5, 5, 3_000, "2025-12-01", "2026-05-31"),
             ],
+            splits: vec![SplitRow {
+                id: 1,
+                position_id: 5,
+                title: "Bescheid 2025".into(),
+                from: d("2025-01-01"),
+                to: Some(d("2025-12-31")),
+                total: Some(6_000),
+                file: String::new(),
+                file_name: String::new(),
+                preview: String::new(),
+                recognized: String::new(),
+                draft: None,
+                shares: vec![
+                    model::ShareRow {
+                        label: "Straßenreinigung".into(),
+                        amount: 2_000,
+                        position_id: Some(6),
+                    },
+                    model::ShareRow {
+                        label: "Niederschlagswasser".into(),
+                        amount: 3_500,
+                        position_id: Some(7),
+                    },
+                    model::ShareRow {
+                        label: "Mahngebühr".into(),
+                        amount: 500,
+                        position_id: None,
+                    },
+                ],
+            }],
             meters: vec![meter(1, 1), meter(2, 2)],
             readings: vec![
                 reading(1, "2025-05-31", 100_000),
@@ -835,6 +1090,71 @@ mod tests {
         assert!(sample::document().is_ok());
     }
 
+    #[test]
+    fn splits_a_group_by_its_notice() {
+        let view = sample::view();
+        // Belege der Sammelposition: 60 €, davon 5 € nicht umgelegt (Mahngebühr)
+        let total = |id: i32| view.outcome.total(id).map(calc::Total::billed);
+        assert_eq!(total(5), None);
+        assert_eq!(total(6), Some(2_000));
+        assert_eq!(total(7), Some(3_500));
+        assert_eq!(view.unallocated(5), 500);
+        let first = view.brief(&view.letters[0]).unwrap();
+        let posten = first["posten"].as_array().unwrap();
+        let names: Vec<&str> = posten.iter().filter_map(|p| p["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Heizungskosten",
+                "Wasser",
+                "Grundsteuer",
+                "Müll",
+                "Straßenreinigung",
+                "Niederschlagswasser"
+            ]
+        );
+        assert_eq!(posten[4]["gruppe"], "Grundbesitzabgaben");
+        assert_eq!(posten[4]["gruppe_anfang"], true);
+        assert_eq!(posten[5]["gruppe_anfang"], false);
+        assert_eq!(posten[4]["gruppe_gesamt"], 5_500);
+        assert_eq!(posten[3]["gruppe"], Value::Null);
+        let share = posten[4]["anteil"].as_i64().unwrap() + posten[5]["anteil"].as_i64().unwrap();
+        assert_eq!(posten[4]["gruppe_anteil"].as_i64(), Some(share));
+        assert_eq!(
+            posten[4]["belege"][0]["text"],
+            "Beleg 4 – Abschlag_1, Anteil laut Bescheid 2025"
+        );
+        assert_eq!(posten[4]["belege"][0]["betrag"], 1_000);
+    }
+
+    #[test]
+    fn reports_groups_without_a_notice() {
+        let mut view = sample::view();
+        view.splits[0].draft = Some(Vec::new());
+        let view = View::compute(Data {
+            property: view.property,
+            units: view.units,
+            statement: view.statement,
+            contracts: view.contracts,
+            tenancies: view.tenancies,
+            positions: view.positions,
+            costs: view.costs,
+            splits: view.splits,
+            meters: Vec::new(),
+            readings: Vec::new(),
+            letters: view.letters,
+            sender: view.sender,
+        });
+        assert!(
+            view.outcome
+                .errors
+                .iter()
+                .any(|e| e.starts_with("Grundbesitzabgaben:") && e.contains("Entwurf")),
+            "{:?}",
+            view.outcome.errors
+        );
+    }
+
     /// Rendert die mitgelieferten Vorlagen mit den Beispieldaten. Mit `TEX_OUT=<Datei>`
     /// landet das LaTeX dort, etwa für einen Probelauf mit latex-builder.
     #[test]
@@ -853,6 +1173,9 @@ mod tests {
         assert!(tex.contains("Kind regards"), "{tex}");
         assert!(tex.contains("m² living space"), "{tex}");
         assert!(tex.contains("\\selectlanguage{british}"), "{tex}");
+        // Sammelposition als Überschrift, Unterpositionen eingerückt
+        assert!(tex.contains("Grundbesitzabgaben"), "{tex}");
+        assert!(tex.contains("\\quad Straßenreinigung"), "{tex}");
         if let Ok(path) = std::env::var("TEX_OUT") {
             std::fs::write(path, &tex).unwrap();
         }

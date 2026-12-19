@@ -2,14 +2,16 @@
 {% block title %}{{ position.name }}{% endblock %}
 {% block content %}
 <div class="toolbar">
-  <h1>{{ position.name }} <small>{{ property.name }}</small></h1>
+  <h1>{{ position.name }} <small>{% if let Some(parent) = parent %}Teil von <a href="/nebenkosten/positionen/{{ parent.id }}">{{ parent.name }}</a> · {% endif %}{{ property.name }}</small></h1>
   <div class="actions">
     <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}/kosten?position={{ id }}">Belege</a>
     <a class="button secondary" href="/nebenkosten/objekte/{{ property.id }}">Zurück</a>
   </div>
 </div>
 {% include "errors.html" %}
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
 <form class="panel stack" method="post" action="/nebenkosten/positionen/{{ id }}">
+  {% if !children.is_empty() %}<p class="hint">Sammelposition: Ihre Belege werden laut Bescheid auf die Unterpositionen aufgeteilt. Umlageschlüssel und Kostenart gelten hier nicht, sondern bei den Unterpositionen.</p>{% endif %}
   {% include "position_fields.html" %}
   <div class="linked">
     <span class="small muted">Kategorien für Belegvorschläge</span>
@@ -19,8 +21,46 @@
   </div>
   <div class="actions"><button type="submit">Speichern</button></div>
 </form>
+
+{% if parent.is_none() %}
+<div class="panel stack">
+  <h2>Aufteilung laut Bescheid<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Für Rechnungen mit mehreren Kostenarten, etwa Grundbesitzabgaben mit Grundsteuer, Abfall, Straßenreinigung und Niederschlagswasser.</span><span>Den Bescheid als PDF oder Foto hochladen: Die Beträge werden gelesen und lassen sich vor dem Speichern korrigieren, jede Komponente geht an eine Unterposition. Die Belege dieser Position werden dann im Verhältnis der Beträge aufgeteilt; im Schreiben stehen die Unterpositionen eingerückt unter dieser.</span><span>Ein Bescheid gilt bis zum nächsten, Raten vor dem neuen Bescheid teilen sich also nach dem alten.</span></span></span></h2>
+  {% if !children.is_empty() %}
+  <div class="linked">
+    <span class="small muted">Unterpositionen</span>
+    {% for c in children %}<a class="chip" href="/nebenkosten/positionen/{{ c.id }}">{{ c.name }}</a> {% endfor %}
+  </div>
+  {% endif %}
+  {% if !splits.is_empty() %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Bescheid</th><th>Gilt ab</th><th>Komponenten</th><th class="num">Summe</th></tr></thead>
+    <tbody>
+    {% for s in splits %}
+      <tr>
+        <td><a href="/nebenkosten/bescheide/{{ s.id }}">{{ s.title }}</a>{% if s.draft %} <span class="chip late">Entwurf</span>{% endif %}</td>
+        <td class="nowrap">{{ s.from }}</td>
+        <td class="small">{{ s.parts }}</td>
+        <td class="num">{{ s.sum }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <form class="actions" method="post" action="/nebenkosten/positionen/{{ id }}/bescheide" enctype="multipart/form-data">
+    <input type="file" name="datei" accept="application/pdf,image/*" required aria-label="Bescheid als PDF oder Foto">
+    <button type="submit">Bescheid hochladen</button>
+    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">PDF oder Foto (JPEG, PNG, WebP) bis 25 MB. Das Lesen dauert einige Sekunden.</span></span>
+  </form>
+  <form method="post" action="/nebenkosten/positionen/{{ id }}/bescheide/neu">
+    <button type="submit" class="link">Bescheid ohne Datei eintragen</button>
+  </form>
+</div>
+{% endif %}
+
 <form class="panel stack" method="post" action="/nebenkosten/positionen/{{ id }}/loeschen">
-  <p class="hint">{% if costs == 0 %}Noch keine Belege.{% else %}Zur Position gehören {{ costs }} Belege; sie werden mitgelöscht. Abrechnungen mit bereits erzeugten Schreiben behalten ihren Stand bis zum nächsten Erzeugen.{% endif %}</p>
+  <p class="hint">{% if costs == 0 %}Noch keine Belege.{% else %}Zur Position gehören {{ costs }} Belege; sie werden mitgelöscht. Abrechnungen mit bereits erzeugten Schreiben behalten ihren Stand bis zum nächsten Erzeugen.{% endif %}{% if !children.is_empty() %} Die Unterpositionen bleiben als eigene Positionen, die Bescheide werden mitgelöscht.{% endif %}</p>
   <label class="check"><input type="checkbox" name="bestaetigt" value="ja"> Mit allen Belegen löschen</label>
   <div class="actions"><button type="submit" class="danger">Löschen</button></div>
 </form>

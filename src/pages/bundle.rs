@@ -168,6 +168,7 @@ async fn run(
 
     let positions = import_positions(db, property.id, bundle, &mut errors).await?;
     import_costs(db, property.id, bundle, &positions, &mut errors).await?;
+    import_notices(db, bundle, &positions, &mut errors).await?;
     let note = format!("Import Abrechnung {} – {}", from, to);
     import_meters(db, property.id, &units, bundle, &note, &mut errors).await?;
     if !errors.0.is_ok() {
@@ -539,6 +540,7 @@ async fn import_positions(
             sort,
             note: position.notiz.trim().to_owned(),
             billing,
+            parent_id: None,
         });
         created += 1;
     }
@@ -552,7 +554,157 @@ async fn import_positions(
             )
         ])
     ));
+    // Unterpositionen, erst wenn alle Positionen da sind
+    for position in bundle
+        .positionen
+        .iter()
+        .filter(|p| !p.teil_von.trim().is_empty())
+    {
+        let place = format!("Kostenposition {}", position.name.trim());
+        let find = |name: &str| positions.iter().find(|p| same(&p.name, name)).cloned();
+        let (Some(child), Some(group)) = (find(&position.name), find(&position.teil_von)) else {
+            errors.push(
+                &place,
+                format!(
+                    "Die Sammelposition „{}“ fehlt in der Datei.",
+                    position.teil_von.trim()
+                ),
+            );
+            continue;
+        };
+        if child.parent_id == Some(group.id) {
+            continue;
+        }
+        let has_children = positions.iter().any(|p| p.parent_id == Some(child.id));
+        if child.parent_id.is_some() || group.parent_id.is_some() || has_children {
+            errors.push(
+                &place,
+                format!(
+                    "Kann nicht Unterposition von {} werden: sie gehört schon zu einer anderen \
+                     Sammelposition, hat selbst Unterpositionen, oder {} ist selbst \
+                     Unterposition.",
+                    group.name, group.name
+                ),
+            );
+            continue;
+        }
+        db.execute(
+            "UPDATE operating_costs.positions SET parent_id = $2 WHERE id = $1",
+            &[&child.id, &group.id],
+        )
+        .await?;
+        if let Some(p) = positions.iter_mut().find(|p| p.id == child.id) {
+            p.parent_id = Some(group.id);
+        }
+    }
     Ok(positions)
+}
+
+/// Bescheide der Sammelpositionen; gleiche (Position, gilt ab, Titel) werden übersprungen
+async fn import_notices(
+    db: &impl GenericClient,
+    bundle: &Bundle,
+    positions: &[PositionRow],
+    errors: &mut Error<'_>,
+) -> Result<(), AppError> {
+    let mut created = 0;
+    for (index, notice) in bundle.bescheide.iter().enumerate() {
+        let place = format!("Bescheid {} ({})", index + 1, notice.titel.trim());
+        let find = |name: &str| positions.iter().find(|p| same(&p.name, name));
+        let Some(group) = find(&notice.position) else {
+            errors.push(
+                &place,
+                format!("Die Kostenposition „{}“ fehlt.", notice.position.trim()),
+            );
+            continue;
+        };
+        let Ok(from) = parse_date(&notice.von, "von").map_err(|e| errors.push(&place, e)) else {
+            continue;
+        };
+        let Ok(to) = optional_date(&notice.bis, "bis").map_err(|e| errors.push(&place, e)) else {
+            continue;
+        };
+        let total = parse_amount(notice.gesamt.as_str(), false)
+            .map_err(|e| errors.push(&place, format!("gesamt: {e}")))
+            .ok()
+            .flatten();
+        let mut shares = Vec::new();
+        for share in &notice.anteile {
+            let amount = match parse_amount(share.betrag.as_str(), false) {
+                Ok(Some(amount)) => amount,
+                Ok(None) => {
+                    errors.push(&place, format!("{}: Der Betrag fehlt.", share.bezeichnung));
+                    continue;
+                }
+                Err(e) => {
+                    errors.push(&place, format!("{}: {e}", share.bezeichnung));
+                    continue;
+                }
+            };
+            let position_id = if share.position.trim().is_empty() {
+                None
+            } else {
+                match find(&share.position) {
+                    Some(p) if p.parent_id == Some(group.id) => Some(p.id),
+                    _ => {
+                        errors.push(
+                            &place,
+                            format!(
+                                "{} ist keine Unterposition von {}.",
+                                share.position.trim(),
+                                group.name
+                            ),
+                        );
+                        continue;
+                    }
+                }
+            };
+            shares.push((share.bezeichnung.trim().to_owned(), amount, position_id));
+        }
+        let title = notice.titel.trim();
+        let exists = db
+            .query_opt(
+                "SELECT FROM operating_costs.splits
+                 WHERE position_id = $1 AND valid_from = $2::text::date AND title = $3",
+                &[&group.id, &from.iso(), &title],
+            )
+            .await?;
+        if exists.is_some() || !errors.0.is_ok() {
+            continue;
+        }
+        let id: i32 = db
+            .query_one(
+                "INSERT INTO operating_costs.splits (position_id, title, valid_from, valid_to, total)
+                 VALUES ($1, $2, $3::text::date, $4::text::date, round($5::bigint / 100.0, 2))
+                 RETURNING id",
+                &[&group.id, &title, &from.iso(), &to.map(Date::iso), &total],
+            )
+            .await?
+            .get(0);
+        for (sort, (label, amount, position_id)) in (0i16..).zip(&shares) {
+            db.execute(
+                "INSERT INTO operating_costs.split_shares
+                     (split_id, sort, label, amount, position_id)
+                 VALUES ($1, $2, $3, round($4::bigint / 100.0, 2), $5)",
+                &[&id, &sort, label, amount, position_id],
+            )
+            .await?;
+        }
+        created += 1;
+    }
+    if !bundle.bescheide.is_empty() {
+        errors.0.summary.push(format!(
+            "Bescheide: {}.",
+            counts(&[
+                (created, "neu"),
+                (
+                    bundle.bescheide.len().saturating_sub(created),
+                    "schon vorhanden"
+                )
+            ])
+        ));
+    }
+    Ok(())
 }
 
 async fn import_costs(

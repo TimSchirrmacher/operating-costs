@@ -20,6 +20,10 @@ use crate::{
 };
 
 pub struct LineRow {
+    /// Überschrift einer Sammelposition
+    pub header: bool,
+    /// Unterposition einer Sammelposition
+    pub sub: bool,
     pub name: String,
     pub key: String,
     pub total: String,
@@ -117,6 +121,24 @@ fn page_for(
             },
         ));
         for position in &view.positions {
+            if view.groups.contains(&position.id) {
+                let (mut cost, mut share) = (0, 0);
+                for child in view.children(position.id) {
+                    cost += view.outcome.total(child.id).map_or(0, |t| t.billed());
+                    share += part.line(child.id).map_or(0, |l| l.share);
+                }
+                lines.push(LineRow {
+                    header: true,
+                    sub: false,
+                    name: position.name.clone(),
+                    key: "laut Bescheid aufgeteilt".into(),
+                    total: euro(cost),
+                    quantity_total: String::new(),
+                    quantity_share: String::new(),
+                    share: euro(share),
+                });
+                continue;
+            }
             let (Some(total), Some(line)) =
                 (view.outcome.total(position.id), part.line(position.id))
             else {
@@ -127,6 +149,8 @@ fn page_for(
                 value.map_or_else(String::new, |v| format!("{} {unit}", quantity(Some(v))))
             };
             lines.push(LineRow {
+                header: false,
+                sub: view.group_of(position).is_some(),
                 name: position.name.clone(),
                 key: position.key_text(),
                 total: euro(total.billed()),

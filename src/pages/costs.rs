@@ -49,6 +49,10 @@ pub struct Summary {
     pub complete: bool,
     /// Einzelbeträge je Mieter brauchen keinen Beleg
     pub direct: bool,
+    /// Bei Unterpositionen die Sammelposition, deren Belege laut Bescheid aufgeteilt werden
+    pub parent: String,
+    /// Sammelposition: Belege werden laut Bescheid aufgeteilt
+    pub group: bool,
 }
 
 pub struct CostView {
@@ -177,6 +181,7 @@ pub async fn page(
 
     let mut summaries = Vec::new();
     let mut total = 0;
+    let groups = model::groups(&positions);
     for position in &positions {
         let costs: Vec<&CostRow> = all_costs
             .iter()
@@ -199,6 +204,12 @@ pub async fn page(
             covered,
             complete: covered == from.days_until(to) + 1,
             direct: position.key == calc::Key::Direct,
+            parent: position
+                .parent_id
+                .filter(|id| groups.contains(id))
+                .map(&name_of)
+                .unwrap_or_default(),
+            group: groups.contains(&position.id),
         });
     }
 

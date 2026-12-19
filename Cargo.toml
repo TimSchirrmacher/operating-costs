@@ -11,6 +11,13 @@ base64 = "0.23"
 csv = "1"
 deadpool-postgres = "0.15"
 hmac = "0.13"
+# Bilder lesen (Fotos von Bescheiden) und Vorschaubilder schreiben
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# PDF lesen: Text und eingebettete Bilder gescannter Bescheide
+lopdf = { version = "0.48", default-features = false }
+# Texterkennung in reinem Rust, Modelle in modelle/
+ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
 minijinja = { version = "2", features = ["custom_syntax", "loader"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -24,3 +31,21 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Die Texterkennung ist mit opt-level "s" deutlich langsamer
+[profile.release.package.ocrs]
+opt-level = 3
+[profile.release.package.rten]
+opt-level = 3
+[profile.release.package.rten-gemm]
+opt-level = 3
+[profile.release.package.rten-simd]
+opt-level = 3
+[profile.release.package.rten-vecmath]
+opt-level = 3
+[profile.release.package.rten-tensor]
+opt-level = 3
+[profile.release.package.rten-imageproc]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3

@@ -445,6 +445,13 @@ pub struct PositionRow {
     pub note: String,
     /// Abrechnungsart: für welchen Zeitraum eine Zahlung gilt
     pub billing: Billing,
+    /// Sammelposition, deren Belege laut Bescheid auch auf diese Position aufgeteilt werden
+    pub parent_id: Option<i32>,
+}
+
+/// Sammelpositionen: Positionen mit Unterpositionen
+pub fn groups(positions: &[PositionRow]) -> std::collections::BTreeSet<i32> {
+    positions.iter().filter_map(|p| p.parent_id).collect()
 }
 
 impl PositionRow {
@@ -502,8 +509,13 @@ pub async fn positions(
                     coalesce((SELECT array_agg(pc.category_id ORDER BY pc.category_id)
                               FROM operating_costs.position_categories pc
                               WHERE pc.position_id = p.id), '{}'),
-                    p.sort, p.note, p.billing
-             FROM operating_costs.positions p WHERE p.property_id = $1 ORDER BY p.sort, p.name",
+                    p.sort, p.note, p.billing, p.parent_id
+             FROM operating_costs.positions p
+             LEFT JOIN operating_costs.positions g ON g.id = p.parent_id
+             WHERE p.property_id = $1
+             -- Unterpositionen direkt nach ihrer Sammelposition
+             ORDER BY coalesce(g.sort, p.sort), coalesce(g.name, p.name), p.parent_id NULLS FIRST,
+                      p.sort, p.name",
             &[&property_id],
         )
         .await?;
@@ -520,6 +532,7 @@ pub async fn positions(
             sort: row.get(7),
             note: row.get(8),
             billing: Billing::parse(row.get(9)).unwrap_or(Billing::Yearly),
+            parent_id: row.get(10),
         })
         .collect())
 }
@@ -600,6 +613,141 @@ pub async fn costs(db: &impl GenericClient, property_id: i32) -> Result<Vec<Cost
             })
         })
         .collect()
+}
+
+// Bescheide von Sammelpositionen
+
+/// Komponente eines Bescheids
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ShareRow {
+    pub label: String,
+    /// Cent
+    pub amount: i64,
+    /// Unterposition; keine: wird nicht umgelegt
+    pub position_id: Option<i32>,
+}
+
+/// Vorschlag der Texterkennung, noch nicht bestätigt
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DraftShare {
+    pub label: String,
+    /// Wie eingegeben, z. B. "362,15"
+    pub amount: String,
+    /// "p12" für Position 12, "neu:Grundsteuer" für eine neue Unterposition, leer für nicht
+    /// umlegen
+    pub target: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SplitRow {
+    pub id: i32,
+    /// Sammelposition
+    pub position_id: i32,
+    pub title: String,
+    pub from: Date,
+    pub to: Option<Date>,
+    /// Gesamtbetrag laut Bescheid in Cent
+    pub total: Option<i64>,
+    pub file: String,
+    pub file_name: String,
+    pub preview: String,
+    pub recognized: String,
+    /// Noch nicht bestätigter Vorschlag; zählt in keiner Abrechnung
+    pub draft: Option<Vec<DraftShare>>,
+    pub shares: Vec<ShareRow>,
+}
+
+impl SplitRow {
+    pub fn sum(&self) -> i64 {
+        self.shares.iter().map(|s| s.amount).sum()
+    }
+
+    /// Für die Rechnung, nur bestätigte
+    pub fn calc(&self) -> Option<crate::split::Bescheid> {
+        self.draft.is_none().then(|| crate::split::Bescheid {
+            id: self.id,
+            position_id: self.position_id,
+            from: self.from,
+            shares: self
+                .shares
+                .iter()
+                .map(|s| (s.position_id, s.amount))
+                .collect(),
+        })
+    }
+}
+
+async fn split_rows(
+    db: &impl GenericClient,
+    condition: &str,
+    id: i32,
+) -> Result<Vec<SplitRow>, AppError> {
+    let rows = db
+        .query(
+            &format!(
+                "SELECT s.id, s.position_id, s.title, to_char(s.valid_from, 'YYYY-MM-DD'),
+                        to_char(s.valid_to, 'YYYY-MM-DD'), round(s.total * 100)::bigint, s.file,
+                        s.file_name, s.preview, s.recognized, s.draft,
+                        coalesce((SELECT jsonb_agg(jsonb_build_object(
+                                     'label', x.label,
+                                     'amount', round(x.amount * 100)::bigint,
+                                     'position_id', x.position_id) ORDER BY x.sort)
+                                  FROM operating_costs.split_shares x WHERE x.split_id = s.id),
+                                 '[]')
+                 FROM operating_costs.splits s
+                 JOIN operating_costs.positions p ON p.id = s.position_id
+                 WHERE {condition}
+                 ORDER BY s.position_id, s.valid_from, s.id"
+            ),
+            &[&id],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            let draft: Option<serde_json::Value> = row.get(10);
+            let shares: serde_json::Value = row.get(11);
+            Ok(SplitRow {
+                id: row.get(0),
+                position_id: row.get(1),
+                title: row.get(2),
+                from: required_date(row, 3)?,
+                to: date(row, 4),
+                total: row.get(5),
+                file: row.get(6),
+                file_name: row.get(7),
+                preview: row.get(8),
+                recognized: row.get(9),
+                draft: draft.and_then(|d| serde_json::from_value(d).ok()),
+                shares: serde_json::from_value(shares).unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// Bescheide aller Sammelpositionen eines Objekts
+pub async fn splits(db: &impl GenericClient, property_id: i32) -> Result<Vec<SplitRow>, AppError> {
+    split_rows(db, "p.property_id = $1", property_id).await
+}
+
+/// Ein Bescheid mit dem Objekt, zu dem er gehört
+pub async fn split(db: &impl GenericClient, id: i32) -> Result<(i32, SplitRow), AppError> {
+    let property_id: i32 = db
+        .query_opt(
+            "SELECT p.property_id FROM operating_costs.splits s
+             JOIN operating_costs.positions p ON p.id = s.position_id WHERE s.id = $1",
+            &[&id],
+        )
+        .await?
+        .ok_or(AppError::NotFound)?
+        .get(0);
+    let split = split_rows(db, "s.id = $1", id)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(AppError::NotFound)?;
+    Ok((property_id, split))
 }
 
 // Zähler

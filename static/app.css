@@ -513,3 +513,15 @@ label.toggle-chip:has(input:checked) {
 label.toggle-chip input { margin: 0; }
 .sticky-actions { position: sticky; bottom: 0; z-index: 1; }
 .linked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* Bescheid: Bild links, Komponenten rechts */
+.scan-split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+.scan-view { position: sticky; top: 12px; display: grid; gap: 8px; }
+.scan-view img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
+form.scan-form { max-width: none; }
+td.amount-cell { width: 120px; }
+td.sub { padding-left: 28px; }
+@media (max-width: 960px) {
+    .scan-split { grid-template-columns: minmax(0, 1fr); }
+    .scan-view { position: static; }
+}

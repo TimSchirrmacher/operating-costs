@@ -1,3 +1,4 @@
+mod bescheid;
 mod builder;
 mod bundle;
 mod calc;
@@ -10,7 +11,9 @@ mod migrate;
 mod model;
 mod pages;
 mod period;
+mod scan;
 mod session;
+mod split;
 mod statement;
 mod store;
 mod tex;
@@ -31,6 +34,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_tenancies.sql"),
     include_str!("../migrations/0004_position_categories.sql"),
     include_str!("../migrations/0005_position_billing.sql"),
+    include_str!("../migrations/0006_position_groups.sql"),
 ];
 
 fn main() -> ExitCode {

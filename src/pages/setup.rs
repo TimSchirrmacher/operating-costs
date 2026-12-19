@@ -30,6 +30,8 @@ pub struct PositionForm {
     pub reihenfolge: String,
     pub notiz: String,
     pub abrechnung: String,
+    /// Sammelposition, leer für keine
+    pub teil_von: String,
 }
 
 struct ValidPosition {
@@ -41,6 +43,7 @@ struct ValidPosition {
     sort: i32,
     note: String,
     billing: Billing,
+    parent_id: Option<i32>,
 }
 
 impl PositionForm {
@@ -57,6 +60,10 @@ impl PositionForm {
             reihenfolge: position.sort.to_string(),
             notiz: position.note.clone(),
             abrechnung: position.billing.code().into(),
+            teil_von: position
+                .parent_id
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
         }
     }
 
@@ -70,8 +77,45 @@ impl PositionForm {
         }
     }
 
-    fn validate(&self) -> Result<ValidPosition, Vec<String>> {
+    /// `positions`: die des Objekts, `own`: die bearbeitete Position
+    fn validate(
+        &self,
+        positions: &[PositionRow],
+        own: Option<i32>,
+    ) -> Result<ValidPosition, Vec<String>> {
         let mut errors = Vec::new();
+        let parent_id = match self.teil_von.trim() {
+            "" => None,
+            text => {
+                let parent = text
+                    .parse::<i32>()
+                    .ok()
+                    .and_then(|id| positions.iter().find(|p| p.id == id));
+                match parent {
+                    None => errors.push("Die Sammelposition gibt es nicht.".into()),
+                    Some(parent) if Some(parent.id) == own => {
+                        errors.push("Eine Position kann nicht Teil von sich selbst sein.".into());
+                    }
+                    Some(parent) if parent.parent_id.is_some() => errors.push(format!(
+                        "{} ist selbst Unterposition. Es gibt nur eine Ebene.",
+                        parent.name
+                    )),
+                    Some(_)
+                        if own.is_some_and(|own| {
+                            positions.iter().any(|p| p.parent_id == Some(own))
+                        }) =>
+                    {
+                        errors.push(
+                            "Die Position hat selbst Unterpositionen und kann daher nicht \
+                             Unterposition sein."
+                                .into(),
+                        );
+                    }
+                    Some(_) => {}
+                }
+                parent.map(|p| p.id)
+            }
+        };
         let name = self.name.trim().to_owned();
         if name.is_empty() {
             errors.push("Bitte einen Namen eintragen, z. B. Grundsteuer.".into());
@@ -125,8 +169,24 @@ impl PositionForm {
             sort,
             note: self.notiz.trim().to_owned(),
             billing: billing.unwrap_or(Billing::Yearly),
+            parent_id,
         })
     }
+}
+
+/// Mögliche Sammelpositionen: alle ohne eigene Sammelposition, außer `own`
+fn parent_choices(positions: &[PositionRow], own: Option<i32>) -> Vec<Choice> {
+    if own.is_some_and(|own| positions.iter().any(|p| p.parent_id == Some(own))) {
+        return Vec::new();
+    }
+    positions
+        .iter()
+        .filter(|p| p.parent_id.is_none() && Some(p.id) != own)
+        .map(|p| Choice {
+            value: p.id.to_string(),
+            label: p.name.clone(),
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -223,6 +283,10 @@ pub struct PositionView {
     pub sort: i32,
     pub note: String,
     pub costs: i64,
+    /// Unterposition einer Sammelposition
+    pub child: bool,
+    /// Sammelposition mit Unterpositionen
+    pub group: bool,
 }
 
 pub struct MeterView {
@@ -304,6 +368,7 @@ struct PropertyPage {
     keys: Vec<Choice>,
     cost_types: Vec<Choice>,
     billings: Vec<Choice>,
+    parents: Vec<Choice>,
     no_categories: bool,
     can_suggest: bool,
     kinds: Vec<String>,
@@ -324,6 +389,7 @@ async fn property_page(
     let property = model::property(db, property_id).await?;
     let units = model::units(db, property_id).await?;
     let positions = model::positions(db, property_id).await?;
+    let groups = model::groups(&positions);
     let model::MeterSource {
         meters,
         readings,
@@ -379,6 +445,8 @@ async fn property_page(
                 sort: p.sort,
                 note: p.note.clone(),
                 costs: cost_counts.get(&p.id).copied().unwrap_or(0),
+                child: p.parent_id.is_some(),
+                group: groups.contains(&p.id),
             })
             .collect(),
         meters: meters
@@ -412,6 +480,7 @@ async fn property_page(
         keys: key_choices(),
         cost_types: cost_type_choices(),
         billings: billing_choices(),
+        parents: parent_choices(&positions, None),
         no_categories: categories.is_none(),
         can_suggest: positions.is_empty()
             && categories
@@ -453,7 +522,8 @@ pub async fn create_position(
 ) -> PageResult {
     let db = state.db().await?;
     model::property(&**db, property_id).await?;
-    let valid = match form.validate() {
+    let positions = model::positions(&**db, property_id).await?;
+    let valid = match form.validate(&positions, None) {
         Ok(valid) => valid,
         Err(errors) => {
             return property_page(
@@ -470,8 +540,9 @@ pub async fn create_position(
     let result = db
         .execute(
             "INSERT INTO operating_costs.positions
-                 (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note, billing)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note, billing,
+                  parent_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             &[
                 &property_id,
                 &valid.name,
@@ -482,6 +553,7 @@ pub async fn create_position(
                 &valid.sort,
                 &valid.note,
                 &valid.billing.code(),
+                &valid.parent_id,
             ],
         )
         .await;
@@ -562,10 +634,25 @@ pub async fn suggest_positions(
     ))
 }
 
+pub struct ChildView {
+    pub id: i32,
+    pub name: String,
+}
+
+pub struct SplitView {
+    pub id: i32,
+    pub title: String,
+    pub from: String,
+    pub parts: String,
+    pub sum: String,
+    pub draft: bool,
+}
+
 #[derive(Template)]
 #[template(path = "position.html")]
 struct PositionPage {
     nav: &'static str,
+    notice: String,
     errors: Vec<String>,
     property: Property,
     id: i32,
@@ -574,18 +661,26 @@ struct PositionPage {
     keys: Vec<Choice>,
     cost_types: Vec<Choice>,
     billings: Vec<Choice>,
+    parents: Vec<Choice>,
     /// Verknüpfte Kategorien, zugeordnet unter „Kategorien zuordnen“
     categories: Vec<String>,
     kinds: Vec<String>,
+    /// Sammelposition dieser Unterposition
+    parent: Option<ChildView>,
+    children: Vec<ChildView>,
+    splits: Vec<SplitView>,
 }
 
 async fn position_view(
     db: &impl GenericClient,
     id: i32,
     form: Option<PositionForm>,
+    notice: String,
     errors: Vec<String>,
 ) -> PageResult {
     let (property_id, position) = model::position(db, id).await?;
+    let positions = model::positions(db, property_id).await?;
+    let splits = model::splits(db, property_id).await?;
     let property = model::property(db, property_id).await?;
     let categories = model::all_categories(db).await?;
     let costs: i64 = db
@@ -603,8 +698,13 @@ async fn position_view(
         .collect();
     kinds.sort();
     kinds.dedup();
+    let view = |p: &PositionRow| ChildView {
+        id: p.id,
+        name: p.name.clone(),
+    };
     render(&PositionPage {
         nav: "nebenkosten",
+        notice,
         errors,
         id,
         costs,
@@ -612,15 +712,67 @@ async fn position_view(
         keys: key_choices(),
         cost_types: cost_type_choices(),
         billings: billing_choices(),
+        parents: parent_choices(&positions, Some(id)),
         categories: category_labels(categories.as_deref(), &position.category_ids),
         kinds,
+        parent: position
+            .parent_id
+            .and_then(|parent| positions.iter().find(|p| p.id == parent))
+            .map(view),
+        children: positions
+            .iter()
+            .filter(|p| p.parent_id == Some(id))
+            .map(view)
+            .collect(),
+        splits: splits
+            .iter()
+            .filter(|s| s.position_id == id)
+            .rev()
+            .map(|s| {
+                let draft = s.draft.as_ref();
+                SplitView {
+                    id: s.id,
+                    title: if s.title.trim().is_empty() {
+                        "Bescheid".into()
+                    } else {
+                        s.title.clone()
+                    },
+                    from: s.from.to_string(),
+                    parts: match draft {
+                        Some(draft) => format!("{} vorgeschlagen", draft.len()),
+                        None => s
+                            .shares
+                            .iter()
+                            .map(|share| {
+                                let target = share
+                                    .position_id
+                                    .and_then(|id| positions.iter().find(|p| p.id == id))
+                                    .map_or("nicht umgelegt", |p| p.name.as_str());
+                                format!("{} → {target}", share.label)
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    },
+                    sum: if draft.is_some() {
+                        String::new()
+                    } else {
+                        crate::format::euro(s.sum())
+                    },
+                    draft: draft.is_some(),
+                }
+            })
+            .collect(),
         property,
     })
 }
 
-pub async fn position_page(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+pub async fn position_page(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Query(query): Query<NoticeQuery>,
+) -> PageResult {
     let db = state.db().await?;
-    position_view(&**db, id, None, Vec::new()).await
+    position_view(&**db, id, None, query.hinweis, Vec::new()).await
 }
 
 pub async fn save_position(
@@ -630,14 +782,16 @@ pub async fn save_position(
 ) -> PageResult {
     let db = state.db().await?;
     let (property_id, _) = model::position(&**db, id).await?;
-    let valid = match form.validate() {
+    let positions = model::positions(&**db, property_id).await?;
+    let valid = match form.validate(&positions, Some(id)) {
         Ok(valid) => valid,
-        Err(errors) => return position_view(&**db, id, Some(form), errors).await,
+        Err(errors) => return position_view(&**db, id, Some(form), String::new(), errors).await,
     };
     let result = db
         .execute(
             "UPDATE operating_costs.positions SET name = $2, key = $3, meter_kind = $4,
-                 meter_unit = $5, cost_type = $6, sort = $7, note = $8, billing = $9
+                 meter_unit = $5, cost_type = $6, sort = $7, note = $8, billing = $9,
+                 parent_id = $10
              WHERE id = $1",
             &[
                 &id,
@@ -649,6 +803,7 @@ pub async fn save_position(
                 &valid.sort,
                 &valid.note,
                 &valid.billing.code(),
+                &valid.parent_id,
             ],
         )
         .await;
@@ -659,7 +814,7 @@ pub async fn save_position(
         )),
         Err(error) if unique_violation(&error) => {
             let message = format!("Die Kostenposition {} gibt es schon.", valid.name);
-            position_view(&**db, id, Some(form), vec![message]).await
+            position_view(&**db, id, Some(form), String::new(), vec![message]).await
         }
         Err(error) => Err(error.into()),
     }
@@ -677,10 +832,17 @@ pub async fn delete_position(
             &**db,
             id,
             None,
+            String::new(),
             vec!["Zum Löschen bitte „Mit allen Belegen löschen“ ankreuzen.".into()],
         )
         .await;
     }
+    let splits: Vec<model::SplitRow> = model::splits(&**db, property_id)
+        .await?
+        .into_iter()
+        .filter(|s| s.position_id == id)
+        .collect();
+    super::splits::delete_files(&state, &splits).await;
     db.execute(
         "DELETE FROM operating_costs.positions WHERE id = $1",
         &[&id],

@@ -1,5 +1,5 @@
 //! Dateien im Datenverzeichnis: `abrechnungen/<Jahr>/<Name>.tex` und `.pdf` je Schreiben,
-//! eigene Vorlagen unter `vorlagen/`.
+//! eigene Vorlagen unter `vorlagen/`, Bescheide mit Vorschaubild unter `bescheide/`.
 
 use std::path::PathBuf;
 
@@ -16,7 +16,7 @@ impl Store {
 
     /// Legt die Verzeichnisse an und prüft, ob der Service schreiben darf
     pub async fn prepare(&self) -> Result<()> {
-        for dir in ["abrechnungen", "vorlagen"] {
+        for dir in ["abrechnungen", "vorlagen", BESCHEIDE] {
             let path = self.root.join(dir);
             tokio::fs::create_dir_all(&path)
                 .await
@@ -72,6 +72,50 @@ impl Store {
         }
     }
 
+    /// Datei eines Bescheids, z. B. "bescheide/00012.pdf"
+    fn scan_path(&self, name: &str) -> Result<PathBuf> {
+        let valid = name.strip_prefix("bescheide/").is_some_and(|rest| {
+            !rest.is_empty()
+                && !rest.starts_with('.')
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        }) && !name.contains("..");
+        if !valid {
+            bail!("ungültiger Dateiname {name}");
+        }
+        Ok(self.root.join(name))
+    }
+
+    pub async fn save_scan(&self, name: &str, content: &[u8]) -> Result<()> {
+        let path = self.scan_path(name)?;
+        let partial = path.with_extension("neu");
+        tokio::fs::write(&partial, content)
+            .await
+            .with_context(|| format!("{} nicht beschreibbar", partial.display()))?;
+        tokio::fs::rename(&partial, &path).await?;
+        Ok(())
+    }
+
+    pub async fn read_scan(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        match tokio::fs::read(self.scan_path(name)?).await {
+            Ok(content) => Ok(Some(content)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub async fn delete_scan(&self, name: &str) -> Result<()> {
+        if name.is_empty() {
+            return Ok(());
+        }
+        match tokio::fs::remove_file(self.scan_path(name)?).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub async fn delete(&self, name: &str) -> Result<()> {
         for extension in ["tex", "pdf"] {
             match tokio::fs::remove_file(self.path(name, extension)?).await {
@@ -83,6 +127,9 @@ impl Store {
         Ok(())
     }
 }
+
+/// Verzeichnis der Bescheide
+pub const BESCHEIDE: &str = "bescheide";
 
 /// Für Dateinamen: "Studenten-WG Akhtar, Ali" → "Studenten-WG-Akhtar-Ali"
 pub fn slug(text: &str) -> String {
@@ -133,5 +180,9 @@ mod tests {
         let store = Store::new(PathBuf::from("/data"));
         assert!(store.path("abrechnungen/../x", "pdf").is_err());
         assert!(store.path("vorlagen/x", "pdf").is_err());
+        assert!(store.scan_path("bescheide/00012.pdf").is_ok());
+        assert!(store.scan_path("bescheide/../x.pdf").is_err());
+        assert!(store.scan_path("bescheide/").is_err());
+        assert!(store.scan_path("vorlagen/x.tex").is_err());
     }
 }

@@ -8,6 +8,7 @@ mod mapping;
 mod overview;
 mod readings;
 mod setup;
+mod splits;
 mod statements;
 mod templates;
 
@@ -22,6 +23,7 @@ use serde::Deserialize;
 use crate::{
     date::Date,
     exchange::{UPLOAD_LIMIT, iso_date},
+    scan,
     session::encode,
     web::{self, Shared},
 };
@@ -59,6 +61,22 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/positionen/{id}/loeschen",
             post(setup::delete_position),
         )
+        .route(
+            "/nebenkosten/positionen/{id}/bescheide",
+            post(splits::upload).layer(DefaultBodyLimit::max(scan::FILE_LIMIT + 64 * 1024)),
+        )
+        .route(
+            "/nebenkosten/positionen/{id}/bescheide/neu",
+            post(splits::create),
+        )
+        .route(
+            "/nebenkosten/bescheide/{id}",
+            get(splits::page).post(splits::save),
+        )
+        .route("/nebenkosten/bescheide/{id}/erkennen", post(splits::rescan))
+        .route("/nebenkosten/bescheide/{id}/loeschen", post(splits::delete))
+        .route("/nebenkosten/bescheide/{id}/datei", get(splits::file))
+        .route("/nebenkosten/bescheide/{id}/vorschau", get(splits::preview))
         .route(
             "/nebenkosten/objekte/{id}/zaehler",
             post(setup::create_meter),

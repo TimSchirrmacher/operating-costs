@@ -18,6 +18,14 @@
       {% for b in billings %}<option value="{{ b.value }}"{% if b.value == position.abrechnung %} selected{% endif %}>{{ b.label }}</option>{% endfor %}
     </select>
   </label>
+  {% if !parents.is_empty() %}
+  <label><span>Teil von<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Unterposition einer Sammelposition wie Grundbesitzabgaben: Sie erhält laut Bescheid ihren Anteil an deren Belegen und steht im Schreiben eingerückt darunter. Den Bescheid lädt man bei der Sammelposition hoch.</span></span></span>
+    <select name="teil_von">
+      <option value="">– keine –</option>
+      {% for p in parents %}<option value="{{ p.value }}"{% if p.value == position.teil_von %} selected{% endif %}>{{ p.label }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
   <label>Reihenfolge im Schreiben <input name="reihenfolge" value="{{ position.reihenfolge }}" inputmode="numeric" maxlength="6"></label>
   <label class="wide">Notiz <input name="notiz" value="{{ position.notiz }}" maxlength="500"></label>
 </div>

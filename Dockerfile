@@ -14,6 +14,7 @@ COPY templates ./templates
 COPY static ./static
 COPY migrations ./migrations
 COPY vorlagen ./vorlagen
+COPY modelle ./modelle
 COPY src ./src
 
 # Format, Lints, Tests und Sicherheitslücken. build.sh baut diese Stage vor dem eigentlichen Image.
@@ -39,7 +40,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM scratch AS runtime
 # Beschreibung für die Registry. Version, Commit und Zeitpunkt ergänzt build.sh.
 LABEL org.opencontainers.image.title="operating-costs" \
-      org.opencontainers.image.description="Weboberfläche unter /nebenkosten/: Betriebskostenabrechnung mit Belegen, Zählerständen und Umlageschlüsseln. Schreiben aus LaTeX-Vorlagen, gebaut vom Service latex-builder, abgelegt im Volume /data. Trägt neue Vorauszahlungen in die Eingangskontrolle ein. Teil von immobilien-stack." \
+      org.opencontainers.image.description="Weboberfläche unter /nebenkosten/: Betriebskostenabrechnung mit Belegen, Zählerständen und Umlageschlüsseln. Liest Bescheide (PDF oder Foto) per Texterkennung und teilt Sammelpositionen auf. Schreiben aus LaTeX-Vorlagen, gebaut vom Service latex-builder, abgelegt im Volume /data. Trägt neue Vorauszahlungen in die Eingangskontrolle ein. Teil von immobilien-stack." \
       org.opencontainers.image.source="https://github.com/TimSchirrmacher/operating-costs" \
       org.opencontainers.image.url="https://github.com/TimSchirrmacher/operating-costs#readme" \
       org.opencontainers.image.documentation="https://github.com/TimSchirrmacher/operating-costs#readme" \

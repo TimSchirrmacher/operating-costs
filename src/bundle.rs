@@ -84,6 +84,36 @@ pub struct Bundle {
     pub belege: Vec<Cost>,
     pub zaehler: Vec<Meter>,
     pub mietverhaeltnisse: Vec<Tenancy>,
+    /// Bescheide der Sammelpositionen mit ihren Komponenten
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bescheide: Vec<Notice>,
+}
+
+/// Bescheid einer Sammelposition (z. B. Grundbesitzabgaben)
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Notice {
+    /// Sammelposition
+    pub position: String,
+    pub titel: String,
+    /// Gilt ab
+    pub von: String,
+    /// Ende laut Bescheid, nur zur Information
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bis: String,
+    /// Gesamtbetrag laut Bescheid, zur Kontrolle
+    #[serde(skip_serializing_if = "Text::is_empty")]
+    pub gesamt: Text,
+    pub anteile: Vec<NoticeShare>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct NoticeShare {
+    pub bezeichnung: String,
+    pub betrag: Text,
+    /// Unterposition; leer: wird nicht umgelegt
+    pub position: String,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -106,6 +136,9 @@ pub struct Position {
     /// Abrechnungsart: "monthly", "quarterly", "half_yearly" oder "yearly" (Standard)
     #[serde(skip_serializing_if = "String::is_empty")]
     pub abrechnung: String,
+    /// Sammelposition, deren Belege laut Bescheid auch auf diese Position aufgeteilt werden
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub teil_von: String,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -279,6 +312,28 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             reihenfolge: Some(p.sort),
             notiz: p.note.clone(),
             abrechnung: p.billing.code().into(),
+            teil_von: p.parent_id.map(&position_name).unwrap_or_default(),
+        })
+        .collect();
+    let bescheide = view
+        .splits
+        .iter()
+        .filter(|s| s.draft.is_none())
+        .map(|s| Notice {
+            position: position_name(s.position_id),
+            titel: s.title.clone(),
+            von: s.from.iso(),
+            bis: s.to.map(|d| d.iso()).unwrap_or_default(),
+            gesamt: s.total.map(Text::cents).unwrap_or_default(),
+            anteile: s
+                .shares
+                .iter()
+                .map(|share| NoticeShare {
+                    bezeichnung: share.label.clone(),
+                    betrag: Text::cents(share.amount),
+                    position: share.position_id.map(&position_name).unwrap_or_default(),
+                })
+                .collect(),
         })
         .collect();
     let belege = view
@@ -407,6 +462,7 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
         belege,
         zaehler,
         mietverhaeltnisse,
+        bescheide,
     }
 }
 
@@ -534,6 +590,27 @@ mod tests {
         assert_eq!(key("consumption"), Some(Key::Consumption));
         assert_eq!(key("lt. Abrechnung"), Some(Key::Direct));
         assert_eq!(key("?"), None);
+    }
+
+    #[test]
+    fn exports_groups_and_notices() {
+        let view = crate::statement::sample::view();
+        let bundle = export(&view, &[], &[]);
+        let child = bundle
+            .positionen
+            .iter()
+            .find(|p| p.name == "Straßenreinigung")
+            .unwrap();
+        assert_eq!(child.teil_von, "Grundbesitzabgaben");
+        let [notice] = bundle.bescheide.as_slice() else {
+            panic!("ein Bescheid erwartet")
+        };
+        assert_eq!(notice.position, "Grundbesitzabgaben");
+        assert_eq!(notice.anteile.len(), 3);
+        assert_eq!(notice.anteile[0].position, "Straßenreinigung");
+        assert_eq!(notice.anteile[2].position, "");
+        let json = serde_json::to_vec(&bundle).unwrap();
+        assert_eq!(parse(&json).unwrap().bescheide.len(), 1);
     }
 
     #[test]

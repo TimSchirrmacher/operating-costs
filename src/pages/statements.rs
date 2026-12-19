@@ -489,6 +489,10 @@ pub(super) async fn sync_letters(
 // Seite der Abrechnung
 
 pub struct TotalRow {
+    /// Überschrift einer Sammelposition
+    pub header: bool,
+    /// Unterposition einer Sammelposition
+    pub sub: bool,
     pub name: String,
     pub key: String,
     pub cost: String,
@@ -623,6 +627,40 @@ pub async fn page(
     let mut totals = Vec::new();
     let (mut sum_cost, mut sum_tenants, mut sum_vacancy) = (0, 0, 0);
     for position in &view.positions {
+        if view.groups.contains(&position.id) {
+            let (mut cost, mut tenants, mut vacancy) = (0, 0, 0);
+            for child in view.children(position.id) {
+                if let Some(total) = outcome.total(child.id) {
+                    cost += total.billed();
+                    tenants += total.tenants;
+                    vacancy += total.vacancy;
+                }
+            }
+            let unallocated = view.unallocated(position.id);
+            totals.push(TotalRow {
+                header: true,
+                sub: false,
+                name: position.name.clone(),
+                key: if unallocated == 0 {
+                    "laut Bescheid aufgeteilt".into()
+                } else {
+                    format!(
+                        "laut Bescheid aufgeteilt, {} nicht umgelegt",
+                        euro(unallocated)
+                    )
+                },
+                cost: euro(cost),
+                quantity: String::new(),
+                check: String::new(),
+                tenants: euro(tenants),
+                vacancy: if vacancy == 0 {
+                    String::new()
+                } else {
+                    euro(vacancy)
+                },
+            });
+            continue;
+        }
         let Some(total) = outcome.total(position.id) else {
             continue;
         };
@@ -631,6 +669,8 @@ pub async fn page(
         sum_vacancy += total.vacancy;
         let unit = position.quantity_unit();
         totals.push(TotalRow {
+            header: false,
+            sub: view.group_of(position).is_some(),
             name: position.name.clone(),
             key: position.key_text(),
             cost: euro(total.billed()),

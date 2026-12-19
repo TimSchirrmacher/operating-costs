@@ -65,7 +65,10 @@ Da Sie die Wohnung nur während eines Teils des Abrechnungszeitraums gemietet ha
 Kostenposition & Schlüssel & Gesamt & Anteil Einheit & Gesamt & Ihr Anteil \\
 \midrule
 <% for p in brief.posten %>
-<< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
+<% if p.gruppe_anfang %>
+\textit{<< p.gruppe >>} & \textit{aufgeteilt laut Bescheid} & & & \textit{<< p.gruppe_gesamt|euro >>} & \textit{<< p.gruppe_anteil|euro >>} \\
+<% endif %>
+<% if p.gruppe %>\quad <% endif %><< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
 <% endfor %>
 \midrule
 \multicolumn{5}{@{}l}{Ihr Anteil der Betriebskosten} & \textbf{<< brief.kosten|euro >>} \\
@@ -98,6 +101,9 @@ Verbrauch: Kosten $\times$ Ihr Verbrauch $\div$ Verbrauch aller Einheiten laut Z
 <% endif %>
 <% if "direct" in brief.schluessel_arten %>
 lt. Abrechnung: Ihr Betrag laut gesonderter Abrechnung, zum Beispiel der Heizkostenabrechnung.\par
+<% endif %>
+<% if brief.gruppen %>
+<< brief.gruppen|join(", ") >>: laut Bescheid auf die eingerückten Kostenpositionen aufgeteilt, im Verhältnis der Beträge im Bescheid; jede wird mit ihrem eigenen Schlüssel verteilt.\par
 <% endif %>
 Kosten mit einem Leistungszeitraum über den Abrechnungszeitraum hinaus zählen tagesgenau mit dem Teil, der in den Abrechnungszeitraum fällt.\par
 }

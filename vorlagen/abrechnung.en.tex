@@ -67,7 +67,10 @@ As you only rented the property for part of the accounting period, the costs tha
 Cost item & Key & Total & Share of unit & Total & Your share \\
 \midrule
 <% for p in brief.posten %>
-<< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
+<% if p.gruppe_anfang %>
+\textit{<< p.gruppe >>} & \textit{split per assessment notice} & & & \textit{<< p.gruppe_gesamt|euro >>} & \textit{<< p.gruppe_anteil|euro >>} \\
+<% endif %>
+<% if p.gruppe %>\quad <% endif %><< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
 <% endfor %>
 \midrule
 \multicolumn{5}{@{}l}{Your share of the service charges} & \textbf{<< brief.kosten|euro >>} \\
@@ -100,6 +103,9 @@ Consumption: costs $\times$ your consumption $\div$ consumption of all units acc
 <% endif %>
 <% if "direct" in brief.schluessel_arten %>
 Per separate statement: your amount according to a separate statement, for example the heating cost statement.\par
+<% endif %>
+<% if brief.gruppen %>
+<< brief.gruppen|join(", ") >>: split among the indented items per assessment notice, in proportion to the amounts in the notice; each is allocated by its own key.\par
 <% endif %>
 Costs with a service period extending beyond the accounting period are included to the day with the part that falls within the accounting period.\par
 }

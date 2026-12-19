@@ -44,8 +44,8 @@
     <thead><tr><th>Position</th><th class="num">Gesamt</th><th class="num">Anteil</th><th class="num">Betrag</th></tr></thead>
     <tbody>
     {% for l in lines %}
-      <tr>
-        <td>{{ l.name }}<div class="small muted">{{ l.key }}</div></td>
+      <tr{% if l.header %} class="group"{% endif %}>
+        <td{% if l.sub %} class="sub"{% endif %}>{{ l.name }}<div class="small muted">{{ l.key }}</div></td>
         <td class="num">{{ l.total }}{% if !l.quantity_total.is_empty() %}<div class="small muted">{{ l.quantity_total }}</div>{% endif %}</td>
         <td class="num">{{ l.quantity_share }}</td>
         <td class="num">{{ l.share }}</td>
