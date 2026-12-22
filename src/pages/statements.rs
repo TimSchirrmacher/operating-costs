@@ -1220,7 +1220,7 @@ pub async fn pdf(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult
             .into_iter()
             .filter_map(|letter| {
                 let context = letter.context?;
-                let brief = context.get("brief")?.clone();
+                let brief = statement::complete(context.get("brief")?.clone());
                 let sender = context.get("absender")?.clone();
                 let unit = brief
                     .get("einheit")

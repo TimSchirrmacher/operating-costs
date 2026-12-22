@@ -649,6 +649,66 @@ fn group_checks(
     (errors.into_iter().collect(), warnings)
 }
 
+/// Ergänzt die gespeicherten Daten eines früher erzeugten Schreibens um Felder, die es damals
+/// noch nicht gab (etwa die Sammelpositionen). Die Vorlagen brechen bei fehlenden Werten ab.
+/// Vorhandene Werte bleiben, wie sie beim Erzeugen waren.
+pub fn complete(mut brief: Value) -> Value {
+    fn fill(target: &mut Value, defaults: &Value) {
+        let (Some(target), Some(defaults)) = (target.as_object_mut(), defaults.as_object()) else {
+            return;
+        };
+        for (key, value) in defaults {
+            match target.get_mut(key) {
+                Some(present) => fill(present, value),
+                None => {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    fn items<'a>(value: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mut Value> {
+        value
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+    }
+
+    fill(
+        &mut brief,
+        &json!({
+            "sprache": "de", "datum": null, "empfaenger": "", "anrede": "", "gruss": "",
+            "mieter": "", "einheit": "",
+            "objekt": { "name": "", "anschrift": "" },
+            "zeitraum": { "von": null, "bis": null, "tage": null },
+            "mietzeit": { "von": null, "bis": null, "tage": null, "anteilig": false },
+            "posten": [], "gruppen": [], "schluessel_arten": [],
+            "kosten": 0,
+            "vorauszahlungen": { "betrag": 0, "aufstellung": "", "abweichend": false },
+            "ergebnis": 0, "nachzahlung": false, "guthaben": false, "betrag": 0,
+            "zahlung": "", "anpassung": null, "hinweis": "", "zusatz": "",
+            "einzelbelege": false,
+        }),
+    );
+    let posten = json!({
+        "gruppe": null, "gruppe_anfang": false, "gruppe_gesamt": null, "gruppe_anteil": null,
+        "name": "", "art": "", "schluessel": "", "zeitanteilig": false,
+        "menge_gesamt": null, "menge_anteil": null, "mengeneinheit": "",
+        "gesamt": 0, "anteil": 0, "belege": [],
+    });
+    let beleg = json!({
+        "text": "", "von": null, "bis": null, "betrag": 0, "tage": null, "tage_gesamt": null,
+        "im_zeitraum": 0,
+    });
+    for item in items(&mut brief, "posten") {
+        fill(item, &posten);
+        for receipt in items(item, "belege") {
+            fill(receipt, &beleg);
+        }
+    }
+    brief
+}
+
 /// Daten der Vorlage rahmen.tex für ein oder mehrere Schreiben
 pub fn document(sender: &Value, briefe: Vec<Value>) -> Value {
     json!({ "absender": sender, "briefe": briefe })
@@ -1060,6 +1120,49 @@ pub mod sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Schreiben aus der Zeit vor den Sammelpositionen im Gesamt-PDF
+    #[test]
+    fn renders_letters_stored_by_older_versions() {
+        let current = sample::document().unwrap();
+        let mut old = current.clone();
+        for brief in old["briefe"].as_array_mut().unwrap() {
+            let brief = brief.as_object_mut().unwrap();
+            brief.remove("gruppen");
+            brief["einzelbelege"] = true.into();
+            for item in brief["posten"].as_array_mut().unwrap() {
+                let item = item.as_object_mut().unwrap();
+                item.retain(|key, _| !key.starts_with("gruppe"));
+            }
+        }
+        let templates = crate::tex::Templates::new("/nonexistent".into());
+        assert!(templates.render("rahmen.tex", &old, None).is_err());
+        for brief in old["briefe"].as_array_mut().unwrap() {
+            *brief = complete(brief.take());
+        }
+        let tex = templates.render("rahmen.tex", &old, None).unwrap();
+        assert!(!tex.contains("aufgeteilt laut Bescheid"));
+
+        // Vollständige Daten ändern sich nicht, sonst fehlt hier ein neues Feld
+        for brief in current["briefe"].as_array().unwrap() {
+            assert_eq!(&complete(brief.clone()), brief);
+        }
+        // Jedes Feld der Vorlagen hat einen Vorgabewert
+        let empty = complete(json!({ "posten": [{ "belege": [{}] }] }));
+        let first = &current["briefe"][0];
+        for (part, defaults) in [
+            (first, &empty),
+            (&first["posten"][0], &empty["posten"][0]),
+            (
+                &first["posten"][4]["belege"][0],
+                &empty["posten"][0]["belege"][0],
+            ),
+        ] {
+            for key in part.as_object().unwrap().keys() {
+                assert!(defaults.get(key).is_some(), "Vorgabe für {key} fehlt");
+            }
+        }
+    }
 
     #[test]
     fn prepares_letters_from_sample_data() {
