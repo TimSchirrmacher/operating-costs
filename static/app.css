@@ -67,3 +67,6 @@ td.sub { padding-left: 28px; }
     .scan-split { grid-template-columns: minmax(0, 1fr); }
     .scan-view { position: static; }
 }
+/* Bescheid wird gelesen */
+.scan-progress { display: grid; gap: 10px; justify-items: center; padding: 48px 16px; text-align: center; }
+.scan-progress progress { width: min(360px, 100%); height: 8px; accent-color: var(--accent); }

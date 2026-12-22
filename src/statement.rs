@@ -1083,6 +1083,8 @@ pub mod sample {
                 preview: String::new(),
                 recognized: String::new(),
                 draft: None,
+                scanning: false,
+                scan_note: String::new(),
                 shares: vec![
                     model::ShareRow {
                         label: "Straßenreinigung".into(),

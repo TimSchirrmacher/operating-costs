@@ -51,7 +51,7 @@
   <form class="actions" method="post" action="/nebenkosten/positionen/{{ id }}/bescheide" enctype="multipart/form-data">
     <input type="file" name="datei" accept="application/pdf,image/*" required aria-label="Bescheid als PDF oder Foto">
     <button type="submit">Bescheid hochladen</button>
-    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">PDF oder Foto (JPEG, PNG, WebP) bis 25 MB. Das Lesen dauert einige Sekunden.</span></span>
+    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">PDF oder Foto (JPEG, PNG, WebP) bis 25 MB.</span></span>
   </form>
   <form method="post" action="/nebenkosten/positionen/{{ id }}/bescheide/neu">
     <button type="submit" class="link">Bescheid ohne Datei eintragen</button>

@@ -1,0 +1,6 @@
+<div id="lesen" class="panel scan-progress" hx-get="/nebenkosten/bescheide/{{ id }}/stand" hx-trigger="every 1s" hx-swap="outerHTML" role="status">
+  <b>Der Bescheid wird gelesen …</b>
+  {% if done == 0 %}<progress aria-label="Fortschritt"></progress>{% else %}<progress max="{{ steps }}" value="{{ done }}" aria-label="Fortschritt"></progress>{% endif %}
+  <span class="muted small">{{ text }}</span>
+  <noscript><a href="/nebenkosten/bescheide/{{ id }}">Seite neu laden</a></noscript>
+</div>

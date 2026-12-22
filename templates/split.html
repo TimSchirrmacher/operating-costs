@@ -9,8 +9,9 @@
 </div>
 {% include "errors.html" %}
 {% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
-{% if draft %}<div class="warnings"><div>Vorschlag, noch nicht gespeichert: Bitte die Beträge mit dem Bescheid vergleichen, Unterpositionen wählen und speichern. Erst dann teilt der Bescheid die Belege von {{ group.name }} auf.</div></div>{% endif %}
+{% if progress.is_none() && draft %}<div class="warnings"><div>Vorschlag, noch nicht gespeichert: Bitte die Beträge mit dem Bescheid vergleichen, Unterpositionen wählen und speichern. Erst dann teilt der Bescheid die Belege von {{ group.name }} auf.</div></div>{% endif %}
 
+{% match progress %}{% when Some with (p) %}{{ p|safe }}{% when None %}
 <div class="split scan-split">
 <div class="panel scan-view">
   {% if preview %}
@@ -85,4 +86,5 @@
 {% endif %}
 </div>
 </div>
+{% endmatch %}
 {% endblock %}

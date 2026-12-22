@@ -101,25 +101,28 @@ static RUNNING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(1));
 /// Bewertet gelesene Zeilen: 0 heißt stimmig, sonst je größer, desto schlechter
 pub type Judge = fn(&[String]) -> u64;
 
+/// Meldet den Fortschritt: erledigte Schritte und wie viele es höchstens sind
+pub type Progress = Box<dyn Fn(usize, usize) + Send>;
+
 /// Liest einen Bescheid im Hintergrund
-pub async fn read(bytes: Vec<u8>, judge: Judge) -> Result<Scan, String> {
+pub async fn read(bytes: Vec<u8>, judge: Judge, progress: Progress) -> Result<Scan, String> {
     let _permit = RUNNING
         .acquire()
         .await
         .map_err(|_| "Die Texterkennung ist beendet.".to_owned())?;
-    tokio::task::spawn_blocking(move || scan(&bytes, judge))
+    tokio::task::spawn_blocking(move || scan(&bytes, judge, &progress))
         .await
         .map_err(|error| format!("Die Texterkennung ist abgebrochen: {error}"))?
 }
 
-pub fn scan(bytes: &[u8], judge: Judge) -> Result<Scan, String> {
+pub fn scan(bytes: &[u8], judge: Judge, progress: &dyn Fn(usize, usize)) -> Result<Scan, String> {
     match Kind::detect(bytes) {
-        Some(Kind::Pdf) => scan_pdf(bytes, judge),
+        Some(Kind::Pdf) => scan_pdf(bytes, judge, progress),
         Some(_) => {
             let image = decode(bytes)?;
             Ok(Scan {
                 preview: Some(preview(&image)?),
-                rows: recognize_best(std::slice::from_ref(&image), judge)?,
+                rows: recognize_best(std::slice::from_ref(&image), judge, progress)?,
                 source: "ocr",
             })
         }
@@ -128,11 +131,17 @@ pub fn scan(bytes: &[u8], judge: Judge) -> Result<Scan, String> {
 }
 
 /// Zeilen aller Bilder, in der Größe, in der sie am besten aufgehen
-fn recognize_best(images: &[DynamicImage], judge: Judge) -> Result<Vec<String>, String> {
+fn recognize_best(
+    images: &[DynamicImage],
+    judge: Judge,
+    progress: &dyn Fn(usize, usize),
+) -> Result<Vec<String>, String> {
     let mut best: Option<(u64, Vec<String>)> = None;
-    for scale in SCALES {
+    let steps = SCALES.len() * images.len();
+    for (round, scale) in SCALES.into_iter().enumerate() {
         let mut rows = Vec::new();
-        for image in images {
+        for (page, image) in images.iter().enumerate() {
+            progress(round * images.len() + page, steps);
             rows.extend(recognize(image, scale)?);
         }
         let badness = judge(&rows);
@@ -177,7 +186,7 @@ fn preview(image: &DynamicImage) -> Result<Vec<u8>, String> {
     Ok(jpeg)
 }
 
-fn scan_pdf(bytes: &[u8], judge: Judge) -> Result<Scan, String> {
+fn scan_pdf(bytes: &[u8], judge: Judge, progress: &dyn Fn(usize, usize)) -> Result<Scan, String> {
     let document =
         Document::load_mem(bytes).map_err(|e| format!("Die PDF lässt sich nicht lesen: {e}"))?;
     let pages: Vec<(u32, ObjectId)> = document.get_pages().into_iter().take(MAX_PAGES).collect();
@@ -206,7 +215,7 @@ fn scan_pdf(bytes: &[u8], judge: Judge) -> Result<Scan, String> {
         return Err("Die PDF enthält weder Text noch ein lesbares Bild.".into());
     }
     Ok(Scan {
-        rows: recognize_best(&images, judge)?,
+        rows: recognize_best(&images, judge, progress)?,
         preview,
         source: "ocr",
     })

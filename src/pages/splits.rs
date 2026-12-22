@@ -2,14 +2,17 @@
 //! erkannten Komponenten prüfen und korrigieren, jeder eine Unterposition zuordnen. Erst der
 //! gespeicherte Bescheid teilt die Belege der Sammelposition auf (src/split.rs).
 
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+};
 
 use askama::Template;
 use axum::{
     Form,
     extract::{Multipart, Path, Query, State},
     http::header,
-    response::IntoResponse,
+    response::{IntoResponse, Redirect},
 };
 use tokio_postgres::GenericClient;
 
@@ -68,6 +71,8 @@ struct Page {
     file_name: String,
     preview: bool,
     recognized: String,
+    /// Läuft die Erkennung noch, steht hier nur ihr Fortschritt
+    progress: Option<ProgressView>,
 }
 
 /// Eingaben wie im Formular
@@ -327,6 +332,7 @@ async fn page_for(
         file_name: split.file_name,
         preview: !split.preview.is_empty(),
         recognized: split.recognized,
+        progress: split.scanning.then(|| ProgressView::new(id)),
         group,
     })
 }
@@ -337,7 +343,14 @@ pub async fn page(
     Query(query): Query<NoticeQuery>,
 ) -> PageResult {
     let db = state.db().await?;
-    page_for(&**db, id, None, query.hinweis, Vec::new()).await
+    let mut notice = query.hinweis;
+    if notice.is_empty() {
+        let (_, split) = model::split(&**db, id).await?;
+        if split.draft.is_some() && !split.scanning {
+            notice = split.scan_note;
+        }
+    }
+    page_for(&**db, id, None, notice, Vec::new()).await
 }
 
 /// Sammelposition für einen neuen Bescheid, `Err` mit dem Grund
@@ -443,31 +456,140 @@ pub async fn upload(
         &[&id, &file],
     )
     .await?;
-    let notice = recognize(&state, &**db, id, bytes).await?;
-    Ok(redirect_with(&format!("{BASE}/bescheide/{id}"), &notice))
+    start(&state, id).await?;
+    Ok(Redirect::to(&format!("{BASE}/bescheide/{id}")).into_response())
 }
 
 /// Liest die Datei erneut, etwa nach einer verbesserten Erkennung
 pub async fn rescan(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+    start(&state, id).await?;
+    Ok(Redirect::to(&format!("{BASE}/bescheide/{id}")).into_response())
+}
+
+/// Laufende Erkennungen: erledigte Schritte und wie viele es höchstens sind
+static RUNNING: LazyLock<Mutex<HashMap<i32, (usize, usize)>>> = LazyLock::new(Mutex::default);
+
+fn running() -> MutexGuard<'static, HashMap<i32, (usize, usize)>> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Startet das Lesen im Hintergrund, die Seite fragt den Stand ab
+async fn start(state: &Shared, id: i32) -> Result<(), AppError> {
+    let db = state.db().await?;
+    db.execute(
+        "UPDATE operating_costs.splits SET scanning = true, scan_note = '' WHERE id = $1",
+        &[&id],
+    )
+    .await?;
+    if running().insert(id, (0, 0)).is_some() {
+        return Ok(());
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let note = match read_file(&state, id).await {
+            Ok(note) => note,
+            Err(error) => {
+                if let AppError::Internal(error) = error {
+                    eprintln!("Bescheid {id} nicht gelesen: {error:#}");
+                }
+                "Der Bescheid ließ sich nicht lesen. Bitte die Komponenten eintragen.".to_owned()
+            }
+        };
+        if let Ok(db) = state.db().await
+            && let Err(error) = db
+                .execute(
+                    "UPDATE operating_costs.splits SET scanning = false, scan_note = $2
+                     WHERE id = $1",
+                    &[&id, &note],
+                )
+                .await
+        {
+            eprintln!("Bescheid {id}: {error:#}");
+        }
+        running().remove(&id);
+    });
+    Ok(())
+}
+
+/// Nach einem Neustart: unterbrochene Erkennungen noch einmal
+pub fn resume(state: Shared) {
+    tokio::spawn(async move {
+        let ids: Vec<i32> = match state.db().await {
+            Ok(db) => db
+                .query(
+                    "SELECT id FROM operating_costs.splits WHERE scanning ORDER BY id",
+                    &[],
+                )
+                .await
+                .map(|rows| rows.iter().map(|row| row.get(0)).collect())
+                .unwrap_or_default(),
+            Err(_) => return,
+        };
+        for id in ids {
+            let _ = start(&state, id).await;
+        }
+    });
+}
+
+async fn read_file(state: &Shared, id: i32) -> Result<String, AppError> {
     let db = state.db().await?;
     let (_, split) = model::split(&**db, id).await?;
-    let here = format!("{BASE}/bescheide/{id}");
     let Some(bytes) = state.files.read_file(&split.file).await? else {
-        return Ok(redirect_with(&here, "Die Datei des Bescheids fehlt."));
+        return Ok("Die Datei des Bescheids fehlt.".to_owned());
     };
-    let notice = recognize(&state, &**db, id, bytes).await?;
-    Ok(redirect_with(&here, &notice))
+    // Die Verbindung nicht über die ganze Erkennung halten
+    drop(db);
+    recognize(state, id, bytes).await
+}
+
+#[derive(Template)]
+#[template(path = "scan_progress.html")]
+struct ProgressView {
+    id: i32,
+    done: usize,
+    steps: usize,
+    text: String,
+}
+
+impl ProgressView {
+    fn new(id: i32) -> Self {
+        let (done, steps) = running().get(&id).copied().unwrap_or_default();
+        Self {
+            id,
+            done,
+            steps,
+            text: match done {
+                0 => {
+                    "Das dauert meist einige Sekunden. Danach erscheint hier der Vorschlag.".into()
+                }
+                _ => format!(
+                    "Die Beträge gehen noch nicht auf, das Bild wird in anderer Größe gelesen \
+                     (Schritt {} von höchstens {steps}).",
+                    done + 1
+                ),
+            },
+        }
+    }
+}
+
+/// Fortschritt für die wartende Seite. Ist der Bescheid gelesen, lädt htmx die Seite neu.
+pub async fn progress(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
+    let db = state.db().await?;
+    let (_, split) = model::split(&**db, id).await?;
+    if split.scanning {
+        return render(&ProgressView::new(id));
+    }
+    Ok(([("HX-Refresh", "true")], "").into_response())
 }
 
 /// Texterkennung: legt Vorschaubild, gelesenen Text und den Vorschlag als Entwurf ab
-async fn recognize(
-    state: &Shared,
-    db: &impl GenericClient,
-    id: i32,
-    bytes: Vec<u8>,
-) -> Result<String, AppError> {
-    let (property_id, split) = model::split(db, id).await?;
-    let scanned = match scan::read(bytes, bescheid::badness).await {
+async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, AppError> {
+    let report = Box::new(move |done, steps| {
+        if let Some(entry) = running().get_mut(&id) {
+            *entry = (done, steps);
+        }
+    });
+    let scanned = match scan::read(bytes, bescheid::badness, report).await {
         Ok(scanned) => scanned,
         Err(message) => {
             return Ok(format!(
@@ -484,6 +606,8 @@ async fn recognize(
         None => String::new(),
     };
     let reading = bescheid::read(&scanned.rows);
+    let db = &**state.db().await?;
+    let (property_id, split) = model::split(db, id).await?;
     let positions = model::positions(db, property_id).await?;
     let splits = model::splits(db, property_id).await?;
     let group = positions

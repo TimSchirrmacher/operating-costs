@@ -32,6 +32,8 @@ pub const BASE: &str = "/nebenkosten";
 /// Größte eigene Vorlage
 const TEMPLATE_LIMIT: usize = 256 * 1024;
 
+pub use splits::resume as resume_scans;
+
 pub fn router() -> Router<Shared> {
     let upload = || DefaultBodyLimit::max(UPLOAD_LIMIT + 64 * 1024);
     Router::new()
@@ -73,6 +75,7 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/bescheide/{id}",
             get(splits::page).post(splits::save),
         )
+        .route("/nebenkosten/bescheide/{id}/stand", get(splits::progress))
         .route("/nebenkosten/bescheide/{id}/erkennen", post(splits::rescan))
         .route("/nebenkosten/bescheide/{id}/loeschen", post(splits::delete))
         .route("/nebenkosten/bescheide/{id}/datei", get(splits::file))

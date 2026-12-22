@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_position_billing.sql"),
     include_str!("../migrations/0006_position_groups.sql"),
     include_str!("../migrations/0007_mail.sql"),
+    include_str!("../migrations/0008_scan_state.sql"),
 ];
 
 fn main() -> ExitCode {
@@ -37,5 +38,6 @@ async fn run() -> Result<()> {
     state.files.prepare().await?;
     migrate::migrate(&state.pool, "operating_costs", MIGRATIONS).await;
     mail::spawn(state.clone());
+    pages::resume_scans(state.clone());
     web::serve(&web::UI, config.port, pages::router(), state).await
 }

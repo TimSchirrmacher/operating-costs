@@ -629,6 +629,10 @@ pub struct SplitRow {
     pub recognized: String,
     /// Noch nicht bestätigter Vorschlag; zählt in keiner Abrechnung
     pub draft: Option<Vec<DraftShare>>,
+    /// Wird gerade gelesen
+    pub scanning: bool,
+    /// Ergebnis des letzten Lesens
+    pub scan_note: String,
     pub shares: Vec<ShareRow>,
 }
 
@@ -668,7 +672,7 @@ async fn split_rows(
                                      'amount', round(x.amount * 100)::bigint,
                                      'position_id', x.position_id) ORDER BY x.sort)
                                   FROM operating_costs.split_shares x WHERE x.split_id = s.id),
-                                 '[]')
+                                 '[]'), s.scanning, s.scan_note
                  FROM operating_costs.splits s
                  JOIN operating_costs.positions p ON p.id = s.position_id
                  WHERE {condition}
@@ -692,6 +696,8 @@ async fn split_rows(
                 file_name: row.get(7),
                 preview: row.get(8),
                 recognized: row.get(9),
+                scanning: row.get(12),
+                scan_note: row.get(13),
                 draft: draft.and_then(|d| serde_json::from_value(d).ok()),
                 shares: serde_json::from_value(shares).unwrap_or_default(),
             })
