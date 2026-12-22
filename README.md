@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.17.1 (2026-12-22)
+
+- Belege, die nach einem früheren Bescheid geschätzt waren, folgen dem später hochgeladenen Bescheid ihres Zeitraums; vorhandene stellt der Service beim Start um
+
 ### 0.17.0 (2026-12-22)
 
 - Tabellen der Fälligkeiten in Bescheiden: jeder Termin wird eine Rate mit ihren Beträgen, verlesene Ziffern gleicht der Service über die Summen ab
