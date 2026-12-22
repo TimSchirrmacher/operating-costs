@@ -336,7 +336,7 @@ fn whole_cents(amount: i64, shares: &[(i32, i128)]) -> Vec<(i32, i64)> {
     let target = if (whole - sum).abs() < MICRO {
         i128::from(amount)
     } else {
-        i128::from(split::cents(sum))
+        i128::from(crate::calc::cents(sum))
     };
     shares
         .iter()

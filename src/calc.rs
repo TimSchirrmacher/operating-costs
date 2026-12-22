@@ -312,6 +312,19 @@ pub fn prorate(amount: i64, service: (Date, Date), period: (Date, Date)) -> (i64
     )
 }
 
+/// Anteil eines Belegs am Zeitraum in Millionstel Cent
+pub fn prorate_micro(cost: &Cost, period: (Date, Date)) -> i128 {
+    i128::from(round_div(
+        cost.micro * i128::from(overlap(period, (cost.from, cost.to))),
+        i128::from(days(cost.from, cost.to)),
+    ))
+}
+
+/// Millionstel Cent auf ganze Cent
+pub fn cents(micro: i128) -> i64 {
+    round_div(micro, MICRO)
+}
+
 /// Tage des Zeitraums, die mindestens ein Leistungszeitraum abdeckt
 pub fn covered_days(services: &[(Date, Date)], period: (Date, Date)) -> i64 {
     let mut services: Vec<(Date, Date)> = services
@@ -357,10 +370,7 @@ pub fn calculate(input: &Input) -> Outcome {
                 continue;
             }
             let service_days = days(cost.from, cost.to);
-            micro += i128::from(round_div(
-                cost.micro * i128::from(inside),
-                i128::from(service_days),
-            ));
+            micro += prorate_micro(cost, period);
             prorated.push(Prorated {
                 cost_id: cost.id,
                 days: inside,
@@ -374,7 +384,7 @@ pub fn calculate(input: &Input) -> Outcome {
         outcome.totals.push(Total {
             position_id: position.id,
             key: position.key,
-            cost: round_div(micro, MICRO),
+            cost: cents(micro),
             prorated,
             quantity: None,
             main_meter: None,

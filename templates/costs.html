@@ -27,7 +27,7 @@
 <div class="panel"><p class="hint">Noch keine Kostenpositionen. Bitte zuerst unter <a href="/nebenkosten/objekte/{{ property.id }}">Positionen und Zähler</a> anlegen.</p></div>
 {% else %}
 <div class="panel">
-  <h2>Im Zeitraum <small>{{ days }} Tage, Belege anteilig nach Leistungszeitraum</small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Einzelbeträge wie Heizkosten laut Abrechnung des Dienstleisters brauchen keinen Beleg; sie werden je Mieter in der Abrechnung eingetragen.</span></span></h2>
+  <h2>Im Zeitraum <small>{{ days }} Tage, Belege anteilig nach Leistungszeitraum</small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Einzelbeträge wie Heizkosten laut Abrechnung des Dienstleisters brauchen keinen Beleg; sie werden je Mieter in der Abrechnung eingetragen. Aufgeteilte Belege zählen bei den Unterpositionen; bei der Sammelposition steht nur, was noch nicht aufgeteilt ist oder nicht umgelegt wird.</span></span></h2>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Kostenposition</th><th>Schlüssel</th><th class="num">Belege</th><th>Abgedeckt</th><th class="num">Kosten im Zeitraum</th></tr></thead>
@@ -37,7 +37,7 @@
         <td{% if !s.parent.is_empty() %} class="sub"{% endif %}><a href="/nebenkosten/objekte/{{ property.id }}/kosten?von={{ from }}&amp;bis={{ to }}&amp;position={{ s.id }}">{{ s.name }}</a></td>
         <td>{% if s.group %}<a href="/nebenkosten/positionen/{{ s.id }}">je Beleg aufgeteilt</a>{% else %}{{ s.key }}{% endif %}</td>
         <td class="num">{{ s.count }}</td>
-        <td>{% if s.count == 0 && !s.parent.is_empty() %}<span class="chip off">Anteil an {{ s.parent }}</span>{% else if s.complete %}<span class="chip ok">ganz</span>{% else if s.count == 0 && s.direct %}<span class="chip off">Einzelbeträge</span>{% else if s.count == 0 %}<span class="chip late">kein Beleg</span>{% else %}<span class="chip late">{{ s.covered }} von {{ days }} Tagen</span>{% endif %}</td>
+        <td>{% if s.open > 0 %}<span class="chip late">{{ s.open }} von {{ s.count }} nicht aufgeteilt</span>{% else if s.count == 0 && !s.parent.is_empty() %}<span class="chip late">kein Anteil an {{ s.parent }}</span>{% else if s.complete %}<span class="chip ok">ganz</span>{% else if s.count == 0 && s.direct %}<span class="chip off">Einzelbeträge</span>{% else if s.count == 0 %}<span class="chip late">kein Beleg</span>{% else %}<span class="chip late">{{ s.covered }} von {{ days }} Tagen</span>{% endif %}</td>
         <td class="num">{{ s.amount }}</td>
       </tr>
     {% endfor %}
@@ -70,7 +70,7 @@
       <tr>
         <td><a href="/nebenkosten/kosten/{{ c.id }}?anzeige_von={{ from }}&amp;anzeige_bis={{ to }}">{{ c.position }}</a></td>
         <td class="nowrap">{{ c.service }}</td>
-        <td class="num">{{ c.amount }}</td>
+        <td class="num">{{ c.amount }}{% if !c.whole.is_empty() %}<div class="small muted">von {{ c.whole }}</div>{% endif %}</td>
         <td class="num">{% if c.partial %}{{ c.inside }}{% else %}<span class="muted">ganz</span>{% endif %}</td>
         <td class="small">{% if !c.formula.is_empty() %}<code>{{ c.formula }}</code> {% endif %}{{ c.note }}{% if c.transaction %} <span class="chip">Umsatz</span>{% endif %}{% if c.open %} <span class="chip late">Aufteilung fehlt</span>{% endif %}</td>
       </tr>

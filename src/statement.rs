@@ -250,18 +250,10 @@ impl View {
             .expansion
             .unallocated
             .iter()
-            .filter(|piece| {
-                self.costs
-                    .iter()
-                    .any(|c| c.id == piece.cost_id && c.position_id == group_id)
-            })
-            .map(|piece| {
-                let inside = i128::from(calc::prorate(1, (piece.from, piece.to), period).0);
-                let days = i128::from(piece.from.days_until(piece.to) + 1);
-                piece.micro * inside / days
-            })
+            .filter(|piece| piece.group_id == group_id)
+            .map(|piece| calc::prorate_micro(&piece.cost(), period))
             .sum();
-        i64::try_from((micro + calc::MICRO / 2).div_euclid(calc::MICRO)).unwrap_or(0)
+        calc::cents(micro)
     }
 
     /// Beleg zu einem Anteil der Rechnung: ein eigener oder der Anteil an einem Beleg der
@@ -652,7 +644,7 @@ fn group_checks(
                 name(cost.position_id),
                 cost.from,
                 cost.to,
-                euro(split::cents(cost.micro))
+                euro(calc::cents(cost.micro))
             )
         })
         .collect();

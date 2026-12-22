@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    calc::{Cost, MICRO},
+    calc::{Cost, MICRO, cents},
     date::Date,
 };
 
@@ -43,6 +43,8 @@ impl Known {
 /// Anteil einer Unterposition an einem Beleg der Sammelposition
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
+    /// Sammelposition
+    pub group_id: i32,
     /// Beleg der Sammelposition
     pub cost_id: i32,
     pub notice_id: Option<i32>,
@@ -51,6 +53,19 @@ pub struct Piece {
     pub from: Date,
     pub to: Date,
     pub micro: i128,
+}
+
+impl Piece {
+    /// Der Anteil als Beleg seiner Position, ohne Unterposition der Sammelposition
+    pub fn cost(&self) -> Cost {
+        Cost {
+            id: self.cost_id,
+            position_id: self.position_id.unwrap_or(self.group_id),
+            micro: self.micro,
+            from: self.from,
+            to: self.to,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -96,11 +111,6 @@ pub fn distribute(value: i128, weights: &[i128]) -> Vec<i128> {
             part
         })
         .collect()
-}
-
-/// Millionstel Cent auf ganze Cent
-pub fn cents(micro: i128) -> i64 {
-    i64::try_from(scale(micro, 1, MICRO)).unwrap_or(0)
 }
 
 /// Aufteilung eines Belegs: seine eingetragene, solange sie zu seinem Betrag passt, sonst die
@@ -156,6 +166,7 @@ pub fn expand(costs: &[Cost], parents: &BTreeMap<i32, i32>, known: &[Known]) -> 
             rest = 0;
         }
         let piece = |position_id, micro| Piece {
+            group_id: cost.position_id,
             cost_id: cost.id,
             notice_id: split.notice_id,
             position_id,

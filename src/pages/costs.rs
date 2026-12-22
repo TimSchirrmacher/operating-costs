@@ -52,8 +52,11 @@ pub struct Summary {
     pub direct: bool,
     /// Bei Unterpositionen die Sammelposition, deren Belege aufgeteilt werden
     pub parent: String,
-    /// Sammelposition: Belege werden auf die Unterpositionen aufgeteilt
+    /// Sammelposition: Belege werden auf die Unterpositionen aufgeteilt, hier steht nur, was
+    /// davon übrig ist
     pub group: bool,
+    /// Belege der Sammelposition ohne Aufteilung
+    pub open: usize,
 }
 
 pub struct CostView {
@@ -68,6 +71,8 @@ pub struct CostView {
     pub transaction: bool,
     /// Beleg einer Sammelposition, der noch nicht aufgeteilt ist
     pub open: bool,
+    /// Anteil einer Unterposition: Betrag des ganzen Belegs der Sammelposition
+    pub whole: String,
 }
 
 pub struct Suggestion {
@@ -163,6 +168,73 @@ fn positions_by_category(positions: &[PositionRow]) -> BTreeMap<i32, Vec<&Positi
     mapped
 }
 
+/// Kosten je Position im Zeitraum und ihre Summe, wie in der Abrechnung: Die Belege einer
+/// Sammelposition zählen bei ihren Unterpositionen, bei ihr selbst bleibt, was nicht
+/// aufgeteilt ist.
+fn summarize(
+    positions: &[PositionRow],
+    expansion: &split::Expansion,
+    period: (Date, Date),
+) -> (Vec<Summary>, i64) {
+    let groups = model::groups(positions);
+    let inside = |from: Date, to: Date| calc::prorate(0, (from, to), period).0 > 0;
+    let mut total = 0;
+    let summaries = positions
+        .iter()
+        .map(|position| {
+            let rest = expansion
+                .unallocated
+                .iter()
+                .filter(|p| p.group_id == position.id)
+                .map(split::Piece::cost);
+            let costs: Vec<calc::Cost> = expansion
+                .costs
+                .iter()
+                .chain(&expansion.missing)
+                .filter(|c| c.position_id == position.id)
+                .cloned()
+                .chain(rest)
+                .filter(|c| inside(c.from, c.to))
+                .collect();
+            // Belege und ihre Zeiträume, bei der Sammelposition auch die ganz aufgeteilten
+            let mut services: BTreeMap<i32, (Date, Date)> =
+                costs.iter().map(|c| (c.id, (c.from, c.to))).collect();
+            services.extend(
+                expansion
+                    .pieces
+                    .values()
+                    .filter(|p| p.group_id == position.id && inside(p.from, p.to))
+                    .map(|p| (p.cost_id, (p.from, p.to))),
+            );
+            let amount = calc::cents(costs.iter().map(|c| calc::prorate_micro(c, period)).sum());
+            total += amount;
+            let covered =
+                calc::covered_days(&services.values().copied().collect::<Vec<_>>(), period);
+            Summary {
+                id: position.id,
+                name: position.name.clone(),
+                key: position.key_text(),
+                count: services.len(),
+                amount: euro(amount),
+                covered,
+                complete: covered == period.0.days_until(period.1) + 1,
+                direct: position.key == calc::Key::Direct,
+                parent: position
+                    .parent_id
+                    .and_then(|id| positions.iter().find(|p| p.id == id))
+                    .map_or_else(String::new, |p| p.name.clone()),
+                group: groups.contains(&position.id),
+                open: expansion
+                    .missing
+                    .iter()
+                    .filter(|c| c.position_id == position.id && inside(c.from, c.to))
+                    .count(),
+            }
+        })
+        .collect();
+    (summaries, total)
+}
+
 pub async fn page(
     State(state): State<Shared>,
     Path(property_id): Path<i32>,
@@ -182,60 +254,42 @@ pub async fn page(
             .map_or_else(String::new, |p| p.name.clone())
     };
 
-    let mut summaries = Vec::new();
-    let mut total = 0;
-    let groups = model::groups(&positions);
-    for position in &positions {
-        let costs: Vec<&CostRow> = all_costs
-            .iter()
-            .filter(|c| c.position_id == position.id)
-            .filter(|c| calc::prorate(c.amount, (c.from, c.to), period).0 > 0)
-            .collect();
-        let amount: i64 = costs
-            .iter()
-            .map(|c| calc::prorate(c.amount, (c.from, c.to), period).1)
-            .sum();
-        total += amount;
-        let services: Vec<(Date, Date)> = costs.iter().map(|c| (c.from, c.to)).collect();
-        let covered = calc::covered_days(&services, period);
-        summaries.push(Summary {
-            id: position.id,
-            name: position.name.clone(),
-            key: position.key_text(),
-            count: costs.len(),
-            amount: euro(amount),
-            covered,
-            complete: covered == from.days_until(to) + 1,
-            direct: position.key == calc::Key::Direct,
-            parent: position
-                .parent_id
-                .filter(|id| groups.contains(id))
-                .map(&name_of)
-                .unwrap_or_default(),
-            group: groups.contains(&position.id),
-        });
-    }
-
     let splits = model::splits(&**db, property_id).await?;
     let known = model::known_splits(&**db, property_id, &splits).await?;
+    let expansion = split::expand(
+        &all_costs.iter().map(CostRow::calc).collect::<Vec<_>>(),
+        &model::parents(&positions),
+        &known,
+    );
+    let (summaries, total) = summarize(&positions, &expansion, period);
+
     let costs = all_costs
         .iter()
-        .filter(|c| selected.is_none_or(|id| c.position_id == id))
         .filter(|c| calc::prorate(c.amount, (c.from, c.to), period).0 > 0)
-        .map(|c| {
-            let (days, inside) = calc::prorate(c.amount, (c.from, c.to), period);
-            CostView {
+        .filter_map(|c| {
+            // Gewählte Unterposition: ihr Anteil am Beleg der Sammelposition
+            let share = expansion
+                .pieces
+                .values()
+                .find(|p| p.cost_id == c.id && selected.is_some() && p.position_id == selected);
+            if share.is_none() && selected.is_some_and(|id| c.position_id != id) {
+                return None;
+            }
+            let amount = share.map_or(c.amount, |p| calc::cents(p.micro));
+            let (days, inside) = calc::prorate(amount, (c.from, c.to), period);
+            Some(CostView {
                 id: c.id,
                 position: name_of(c.position_id),
                 service: format!("{} – {}", c.from, c.to),
-                amount: euro(c.amount),
+                amount: euro(amount),
                 inside: euro(inside),
                 partial: days < c.from.days_until(c.to) + 1,
                 formula: c.formula.clone(),
                 note: c.note.clone(),
                 transaction: c.transaction_id.is_some(),
-                open: groups.contains(&c.position_id) && split::find(&c.calc(), &known).is_none(),
-            }
+                open: expansion.missing.iter().any(|m| m.id == c.id),
+                whole: share.map_or_else(String::new, |_| euro(c.amount)),
+            })
         })
         .collect();
 
@@ -1178,4 +1232,83 @@ pub async fn import(
         ));
     }
     outcome.render("nebenkosten", "Belege importieren", &back)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{calc::MICRO, period::Billing, split::Known};
+
+    fn d(text: &str) -> Date {
+        Date::parse(text).unwrap()
+    }
+
+    fn position(id: i32, parent_id: Option<i32>) -> PositionRow {
+        PositionRow {
+            id,
+            name: format!("Position {id}"),
+            key: calc::Key::Area,
+            meter_kind: String::new(),
+            meter_unit: String::new(),
+            cost_type: None,
+            category_ids: Vec::new(),
+            sort: 0,
+            note: String::new(),
+            billing: Billing::Yearly,
+            parent_id,
+        }
+    }
+
+    fn cost(id: i32, position_id: i32, cents: i64, from: &str, to: &str) -> calc::Cost {
+        calc::Cost {
+            id,
+            position_id,
+            micro: i128::from(cents) * MICRO,
+            from: d(from),
+            to: d(to),
+        }
+    }
+
+    #[test]
+    fn split_costs_count_at_the_sub_positions() {
+        let positions = [
+            position(1, None),
+            position(2, Some(1)),
+            position(3, Some(1)),
+        ];
+        let mut costs = vec![
+            cost(1, 1, 10_000, "2025-01-01", "2025-06-30"),
+            cost(2, 1, 10_000, "2025-07-01", "2025-12-31"),
+        ];
+        let known = [Known {
+            group: 1,
+            amount: 10_000,
+            date: d("2025-01-01"),
+            cost_id: Some(1),
+            notice_id: None,
+            shares: vec![(2, 7_000 * MICRO), (3, 3_000 * MICRO)],
+        }];
+        let year = (d("2025-01-01"), d("2025-12-31"));
+        let run = |costs: &[calc::Cost]| {
+            let expansion = split::expand(costs, &model::parents(&positions), &known);
+            summarize(&positions, &expansion, year)
+        };
+        let (rows, total) = run(&costs);
+        assert_eq!(total, 20_000);
+        assert_eq!((rows[0].amount.clone(), rows[0].count), (euro(0), 2));
+        assert_eq!((rows[1].amount.clone(), rows[1].count), (euro(14_000), 2));
+        assert_eq!(rows[2].amount, euro(6_000));
+        assert!(rows.iter().all(|row| row.complete && row.open == 0));
+
+        // Ein Beleg ohne Aufteilung bleibt bei der Sammelposition und fehlt den anderen
+        costs[1].micro = 12_000 * MICRO;
+        let (rows, total) = run(&costs);
+        assert_eq!(total, 22_000);
+        assert_eq!((rows[0].amount.clone(), rows[0].open), (euro(12_000), 1));
+        assert_eq!(
+            (rows[1].amount.clone(), rows[1].covered),
+            (euro(7_000), 181)
+        );
+        assert!(rows[0].complete && !rows[1].complete);
+    }
 }
