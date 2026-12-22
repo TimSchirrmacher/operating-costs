@@ -136,6 +136,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.14.0 (2026-12-22)
+
+- Abrechnung: neue Vorauszahlungen lassen sich nachträglich einzeln oder alle auf einmal in die Eingangskontrolle übernehmen
+
 ### 0.13.4 (2026-12-22)
 
 - Interner Umbau: gemeinsamer Code kommt aus immobilien-stack
