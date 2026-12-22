@@ -137,6 +137,13 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.16.0 (2026-12-22)
+
+- Sammelpositionen werden je Beleg aufgeteilt: Die Seite eines Belegs führt alle Unterpositionen und nur diese mit ihrem Betrag auf
+- Belege über dieselbe Summe übernehmen die Aufteilung von selbst, der zeitlich nächste gilt
+- Bescheide zeigen eine Zeile je Unterposition und eine Spalte je Rate; Belege über die Summe einer Rate übernehmen sie, andere im Zeitraum werden im Verhältnis aufgeteilt
+- Vorhandene Aufteilungen bleiben erhalten (Migration 0009)
+
 ### 0.15.0 (2026-12-22)
 
 - Bescheide werden im Hintergrund gelesen: Die Seite erscheint sofort mit Fortschrittsanzeige und lädt sich neu, sobald der Vorschlag da ist
