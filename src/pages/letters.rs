@@ -543,7 +543,7 @@ fn inputs_from(fields: &Fields, view: &View, previous: &LetterInput) -> LetterIn
         hinterlegen: if text("hinterlegen") == "ja" {
             "ja".into()
         } else {
-            String::new()
+            "nein".into()
         },
         zusatz: field(fields, "zusatz").trim().replace("\r\n", "\n"),
         sprache: match text("sprache").as_str() {

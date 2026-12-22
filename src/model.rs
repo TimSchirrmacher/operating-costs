@@ -1450,11 +1450,19 @@ pub struct LetterInput {
     pub neue_vorauszahlung: String,
     /// Monat JJJJ-MM, leer = Monat nach dem Datum des Schreibens
     pub neue_ab: String,
-    /// "ja": neue Vorauszahlung beim Erzeugen in der Eingangskontrolle eintragen
+    /// Neue Vorauszahlung beim Erzeugen in der Eingangskontrolle eintragen: "nein" nur, wenn
+    /// ausdrücklich abgewählt, sonst ja (siehe [`LetterInput::records`])
     pub hinterlegen: String,
     pub zusatz: String,
     /// "de" oder "en", leer = Sprache des Mietverhältnisses
     pub sprache: String,
+}
+
+impl LetterInput {
+    /// Neue Vorauszahlung beim Erzeugen eintragen? Vorgabe ja, auch für importierte Schreiben.
+    pub fn records(&self) -> bool {
+        self.hinterlegen.trim() != "nein"
+    }
 }
 
 #[derive(Clone, Debug)]

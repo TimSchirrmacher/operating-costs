@@ -126,7 +126,7 @@
       <label>Eigener Betrag in € im Monat <input class="amount" name="neue_vorauszahlung" value="{{ input.neue_vorauszahlung }}" inputmode="decimal"></label>
       <label>Ab Monat <input name="neue_ab" value="{{ input.neue_ab|de }}" placeholder="{{ default_month }}" data-monat autocomplete="off"></label>
     </div>
-    <label class="check"><input type="checkbox" name="hinterlegen" value="ja"{% if input.hinterlegen == "ja" %} checked{% endif %}> Beim Erzeugen als Sollmiete in die Eingangskontrolle eintragen</label>
+    <label class="check"><input type="checkbox" name="hinterlegen" value="ja"{% if input.records() %} checked{% endif %}> Beim Erzeugen als Sollmiete in die Eingangskontrolle eintragen</label>
     <p class="hint">{{ suggestion }}</p>
   </fieldset>
 
