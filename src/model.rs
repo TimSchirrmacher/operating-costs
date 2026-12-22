@@ -1060,7 +1060,7 @@ pub struct Category {
     pub name: String,
     pub property: String,
     pub cost_type: Option<i16>,
-    /// Zweck in category-rules: operating_cost, maintenance, financing, other
+    /// Zweck in category-rules: operating_cost, maintenance, financing, tax, other
     pub purpose: String,
 }
 
@@ -1077,6 +1077,7 @@ impl Category {
             "maintenance" => "Erhaltungsaufwand",
             "financing" => "Finanzierung und Umbuchungen",
             "rent" => "Mieteingang",
+            "tax" => "Sonstiges (steuerrelevant)",
             _ => "Sonstiges",
         }
     }
