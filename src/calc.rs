@@ -743,15 +743,15 @@ fn interpolate(before: &Reading, after: &Reading, date: Date) -> i64 {
 }
 
 /// Vorschlag für die neue monatliche Vorauszahlung nach einer Nachzahlung über der Schwelle:
-/// bisherige Vorauszahlung plus Nachzahlung je Monat der Mietzeit, abgerundet auf `step`.
+/// bisherige Vorauszahlung plus ein Zwölftel der Nachzahlung, abgerundet auf `step`. Auch bei
+/// einem Mietverhältnis, das erst im Zeitraum begann, wird durch zwölf geteilt.
 pub fn suggestion(part: &Part, current: i64, threshold: i64, step: i64) -> Option<i64> {
     let back = -part.balance;
-    let months = part.prepayments.months();
-    if back <= threshold || months == 0 {
+    if back <= threshold || part.prepayments.months() == 0 {
         return None;
     }
     let step = step.max(1);
-    let increase = back / months / step * step;
+    let increase = back / 12 / step * step;
     (increase > 0).then_some(current + increase)
 }
 
@@ -1361,11 +1361,15 @@ mod tests {
         assert_eq!(upper.prepayments.parts, [(6, 8_000), (6, 9_000)]);
         assert!(upper.prepayments.overridden);
         assert_eq!(upper.prepayments.total, 100_000);
-        // 54 € Nachzahlung auf 3 Monate, Schwelle 50 €: 18 € → auf 5 € abgerundet 15 €
+        // Nur 3 Monate Mietzeit, geteilt wird trotzdem durch 12: 417,41 € / 12 = 34,78 €,
+        // auf 5 € abgerundet 30 €
         let mut short = first.clone();
+        short.balance = -41_741;
+        assert_eq!(suggestion(&short, 20_000, 12_000, 500), Some(23_000));
+        assert_eq!(suggestion(&short, 20_000, 41_741, 500), None);
+        // 54 € / 12 = 4,50 €: weniger als eine Stufe, kein Vorschlag
         short.balance = -5_400;
-        assert_eq!(suggestion(&short, 10_000, 5_000, 500), Some(11_500));
-        assert_eq!(suggestion(&short, 10_000, 6_000, 500), None);
+        assert_eq!(suggestion(&short, 10_000, 5_000, 500), None);
     }
 
     #[test]
