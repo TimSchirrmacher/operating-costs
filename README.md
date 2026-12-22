@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.3 (2026-12-22)
+
+- Menüpunkte Kredite, Prognose und Steuer
+
 ### 0.19.2 (2026-12-22)
 
 - Zuordnung der Kategorien zeigt den Zweck „Sonstiges (steuerrelevant)“
