@@ -5,6 +5,7 @@ mod formula;
 mod mail;
 mod model;
 mod pages;
+mod parts;
 mod period;
 mod scan;
 mod split;
@@ -28,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_mail.sql"),
     include_str!("../migrations/0008_scan_state.sql"),
     include_str!("../migrations/0009_cost_splits.sql"),
+    include_str!("../migrations/0010_cost_parts.sql"),
 ];
 
 fn main() -> ExitCode {
@@ -40,7 +42,8 @@ async fn run() -> Result<()> {
     state.files.prepare().await?;
     migrate::migrate(&state.pool, "operating_costs", MIGRATIONS).await;
     pages::refresh_estimates(&state).await;
+    parts::publish(&state).await;
     mail::spawn(state.clone());
     pages::resume_scans(state.clone());
-    web::serve(&web::UI, config.port, pages::router(), state).await
+    web::serve(&web::UI, config.port, pages::router(state.clone()), state).await
 }

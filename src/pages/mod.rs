@@ -16,6 +16,7 @@ mod templates;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
+    middleware::from_fn_with_state,
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -24,7 +25,7 @@ use serde::Deserialize;
 use crate::{
     date::Date,
     exchange::{UPLOAD_LIMIT, iso_date},
-    scan,
+    parts, scan,
     session::encode,
     web::Shared,
 };
@@ -42,7 +43,7 @@ pub async fn refresh_estimates(state: &Shared) {
     }
 }
 
-pub fn router() -> Router<Shared> {
+pub fn router(state: Shared) -> Router<Shared> {
     let upload = || DefaultBodyLimit::max(UPLOAD_LIMIT + 64 * 1024);
     Router::new()
         .route(
@@ -218,6 +219,7 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/vorlagen/{name}/zuruecksetzen",
             post(templates::reset),
         )
+        .layer(from_fn_with_state(state, parts::publish_changes))
 }
 
 pub fn redirect_with(path: &str, notice: &str) -> Response {
