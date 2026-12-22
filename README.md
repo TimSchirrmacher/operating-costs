@@ -135,6 +135,11 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.13.3 (2026-12-22)
+
+- Neue Vorauszahlung: Die Übernahme in die Eingangskontrolle ist immer vorausgewählt, auch bei importierten Schreiben
+- Vorschlag der neuen Vorauszahlung: Nachzahlung immer durch zwölf geteilt, auch bei Mietverhältnissen, die erst im Zeitraum begannen
+
 ### 0.13.2 (2026-12-22)
 
 - Auswahlknöpfe und Checkboxen haben eine feste Größe und sind nicht mehr oval
