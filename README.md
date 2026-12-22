@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.0 (2026-12-22)
+
+- Tabelle cost_parts: wohin jeder Beleg zählt, für andere Services (Rolle operating_costs_reader), etwa die Umsatzdetails
+
 ### 0.18.0 (2026-12-22)
 
 - Belege-Seite: Aufgeteilte Kosten zählen bei den Unterpositionen, mit abgedecktem Zeitraum; bei der Sammelposition steht nur noch, was nicht aufgeteilt oder nicht umgelegt ist
