@@ -13,7 +13,10 @@ use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, imageops::FilterT
 use lopdf::{Document, Object, ObjectId};
 use ocrs::{ImageSource, OcrEngine, OcrEngineParams, TextItem};
 use rten::Model;
+use rten_imageproc::RotatedRect;
 use tokio::sync::Semaphore;
+
+use crate::table::{self, Cell, Table};
 
 /// Größte Datei eines Bescheids
 pub const FILE_LIMIT: usize = 25 * 1024 * 1024;
@@ -42,6 +45,8 @@ pub struct Scan {
     pub rows: Vec<String>,
     /// Erste Seite als JPEG, falls es ein Bild gibt
     pub preview: Option<Vec<u8>>,
+    /// Fälligkeiten mit den Beträgen je Abgabe
+    pub table: Option<Table>,
     /// "pdf" für eine PDF mit Text, "ocr" für die Texterkennung
     pub source: &'static str,
 }
@@ -120,9 +125,12 @@ pub fn scan(bytes: &[u8], judge: Judge, progress: &dyn Fn(usize, usize)) -> Resu
         Some(Kind::Pdf) => scan_pdf(bytes, judge, progress),
         Some(_) => {
             let image = decode(bytes)?;
+            let preview = Some(preview(&image)?);
+            let (rows, table) = recognize_best(std::slice::from_ref(&image), judge, progress)?;
             Ok(Scan {
-                preview: Some(preview(&image)?),
-                rows: recognize_best(std::slice::from_ref(&image), judge, progress)?,
+                rows,
+                preview,
+                table,
                 source: "ocr",
             })
         }
@@ -130,29 +138,46 @@ pub fn scan(bytes: &[u8], judge: Judge, progress: &dyn Fn(usize, usize)) -> Resu
     }
 }
 
-/// Zeilen aller Bilder, in der Größe, in der sie am besten aufgehen
+/// Zeilen aller Bilder, in der Größe, in der sie am besten aufgehen. Eine Tabelle der
+/// Fälligkeiten nutzt alle Durchläufe, bis ihre Summen aufgehen.
 fn recognize_best(
     images: &[DynamicImage],
     judge: Judge,
     progress: &dyn Fn(usize, usize),
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Option<Table>), String> {
     let mut best: Option<(u64, Vec<String>)> = None;
+    let mut passes: Vec<Vec<Vec<Cell>>> = vec![Vec::new(); images.len()];
+    let mut found = None;
     let steps = SCALES.len() * images.len();
     for (round, scale) in SCALES.into_iter().enumerate() {
         let mut rows = Vec::new();
         for (page, image) in images.iter().enumerate() {
             progress(round * images.len() + page, steps);
-            rows.extend(recognize(image, scale)?);
+            let (lines, cells) = recognize(image, scale)?;
+            rows.extend(lines);
+            if !cells.is_empty() {
+                passes[page].push(cells);
+            }
         }
         let badness = judge(&rows);
         if best.as_ref().is_none_or(|(least, _)| badness < *least) {
             best = Some((badness, rows));
         }
-        if badness == 0 {
+        let tables: Vec<Table> = passes
+            .iter()
+            .filter_map(|pass| table::from_cells(pass))
+            .collect();
+        found = tables
+            .iter()
+            .find(|table| table.consistent)
+            .or(tables.first())
+            .cloned();
+        let settled = found.as_ref().is_none_or(|table| table.consistent);
+        if settled && best.as_ref().is_some_and(|(badness, _)| *badness == 0) {
             break;
         }
     }
-    Ok(best.map(|(_, rows)| rows).unwrap_or_default())
+    Ok((best.map(|(_, rows)| rows).unwrap_or_default(), found))
 }
 
 /// Bild mit der Ausrichtung laut EXIF, wie das Handy es anzeigt
@@ -200,13 +225,15 @@ fn scan_pdf(bytes: &[u8], judge: Judge, progress: &dyn Fn(usize, usize)) -> Resu
     }
     let preview = images.first().map(preview).transpose()?;
     if text.chars().filter(|c| c.is_alphanumeric()).count() >= 40 {
+        let rows: Vec<String> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect();
         return Ok(Scan {
-            rows: text
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect(),
+            table: table::from_text(&rows),
+            rows,
             preview,
             source: "pdf",
         });
@@ -214,8 +241,10 @@ fn scan_pdf(bytes: &[u8], judge: Judge, progress: &dyn Fn(usize, usize)) -> Resu
     if images.is_empty() {
         return Err("Die PDF enthält weder Text noch ein lesbares Bild.".into());
     }
+    let (rows, table) = recognize_best(&images, judge, progress)?;
     Ok(Scan {
-        rows: recognize_best(&images, judge, progress)?,
+        rows,
+        table,
         preview,
         source: "ocr",
     })
@@ -362,7 +391,8 @@ pub struct Line {
     pub slope: f32,
 }
 
-fn recognize(image: &DynamicImage, scale: f32) -> Result<Vec<String>, String> {
+/// Zeilen eines Bilds, dazu seine Zellen, wenn es eine Tabelle mit Terminen enthält
+fn recognize(image: &DynamicImage, scale: f32) -> Result<(Vec<String>, Vec<Cell>), String> {
     let engine = engine()?;
     // größer höchstens bis 5000 Pixel, sonst wird es langsam
     let side = (image.width().max(image.height()).min(OCR_SIDE) as f32 * scale).min(5000.0);
@@ -377,8 +407,10 @@ fn recognize(image: &DynamicImage, scale: f32) -> Result<Vec<String>, String> {
         .map_err(|e| format!("Texterkennung: {e}"))?;
     let input = engine.prepare_input(source).map_err(error)?;
     let words = engine.detect_words(&input).map_err(error)?;
-    let lines = engine.find_text_lines(&input, &words);
-    let texts = engine.recognize_text(&input, &lines).map_err(error)?;
+    let lines_of_words = engine.find_text_lines(&input, &words);
+    let texts = engine
+        .recognize_text(&input, &lines_of_words)
+        .map_err(error)?;
     let lines: Vec<Line> = texts
         .iter()
         .flatten()
@@ -401,7 +433,48 @@ fn recognize(image: &DynamicImage, scale: f32) -> Result<Vec<String>, String> {
             }
         })
         .collect();
-    Ok(rows(&lines))
+    let rows = rows(&lines);
+    if !table::is_likely(&rows) {
+        return Ok((rows, Vec::new()));
+    }
+    // Jede Spalte für sich lesen: über die Trennlinien hinweg verliest sich die Erkennung öfter
+    let parts: Vec<_> = lines_of_words.iter().flat_map(|line| cells(line)).collect();
+    let texts = engine.recognize_text(&input, &parts).map_err(error)?;
+    let width = image.width() as f32;
+    let cells = parts
+        .iter()
+        .zip(&texts)
+        .filter_map(|(words, text)| {
+            let (first, last) = (words.first()?, words.last()?);
+            let left = first.center().x - first.width() / 2.0;
+            let right = last.center().x + last.width() / 2.0;
+            let count = words.len() as f32;
+            Some(Cell {
+                text: text.as_ref()?.to_string().trim().to_owned(),
+                x: (left + right) / 2.0 / width,
+                y: words.iter().map(|w| w.center().y).sum::<f32>() / count / width,
+                height: words.iter().map(|w| w.height()).sum::<f32>() / count / width,
+            })
+        })
+        .filter(|cell| !cell.text.is_empty())
+        .collect();
+    Ok((rows, cells))
+}
+
+/// Trennt eine Zeile an Lücken, die breiter als die Schrift hoch sind
+fn cells(line: &[RotatedRect]) -> Vec<Vec<RotatedRect>> {
+    let height = line.iter().map(RotatedRect::height).sum::<f32>() / line.len().max(1) as f32;
+    let mut cells: Vec<Vec<RotatedRect>> = Vec::new();
+    for word in line {
+        let gap = cells.last().and_then(|cell| cell.last()).map(|last| {
+            (word.center().x - word.width() / 2.0) - (last.center().x + last.width() / 2.0)
+        });
+        match (gap, cells.last_mut()) {
+            (Some(gap), Some(cell)) if gap <= height => cell.push(*word),
+            _ => cells.push(vec![*word]),
+        }
+    }
+    cells
 }
 
 /// Ordnet erkannte Zeilenstücke zu Zeilen: Die Seite wird um ihre mittlere Neigung
@@ -455,6 +528,22 @@ pub fn rows(lines: &[Line]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Liest eine Datei, etwa zum Prüfen von Änderungen an der Erkennung:
+    /// `BILD=foto.jpg cargo test liest_datei -- --ignored --nocapture`
+    #[test]
+    #[ignore = "braucht eine Datei"]
+    fn liest_datei() {
+        let bytes = std::fs::read(std::env::var("BILD").unwrap()).unwrap();
+        let start = std::time::Instant::now();
+        let scan = scan(&bytes, crate::bescheid::badness, &|_, _| {}).unwrap();
+        println!(
+            "{}\n{:#?}\n{:?}",
+            scan.rows.join("\n"),
+            scan.table,
+            start.elapsed()
+        );
+    }
 
     fn line(text: &str, x: f32, y: f32, width: f32) -> Line {
         Line {

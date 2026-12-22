@@ -9,6 +9,7 @@ mod period;
 mod scan;
 mod split;
 mod statement;
+mod table;
 mod tex;
 mod web;
 

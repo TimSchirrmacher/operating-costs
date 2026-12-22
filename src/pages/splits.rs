@@ -31,6 +31,7 @@ use crate::{
     model::{self, Component, Content, Installment, PositionRow, Property, SplitRow},
     scan::{self, Kind},
     split,
+    table::{self, Table},
     web::{AppError, BESCHEIDE, PageResult, Shared, render},
 };
 
@@ -280,6 +281,7 @@ fn suggest(
 /// Vorschlag aus dem gelesenen Bescheid
 fn propose(
     reading: &bescheid::Reading,
+    table: Option<&Table>,
     group: &PositionRow,
     positions: &[PositionRow],
     splits: &[SplitRow],
@@ -291,19 +293,41 @@ fn propose(
         .collect();
     earlier.sort_by_key(|s| std::cmp::Reverse((s.from, s.id)));
     let previous: Vec<&Component> = earlier.iter().flat_map(|s| &s.content.rows).collect();
+    let row = |label: &str, amounts: Vec<i64>| Component {
+        label: label.to_owned(),
+        amounts,
+        target: suggest(label, group, positions, &previous),
+    };
+    let Some(table) = table else {
+        return Content {
+            columns: vec![Installment {
+                due: None,
+                total: reading.total.unwrap_or_else(|| reading.sum()),
+            }],
+            rows: reading
+                .components
+                .iter()
+                .map(|c| row(&c.label, vec![c.amount]))
+                .collect(),
+        };
+    };
+    let components: Vec<(String, i64)> = reading
+        .components
+        .iter()
+        .map(|c| (c.label.clone(), c.amount))
+        .collect();
     Content {
-        columns: vec![Installment {
-            due: None,
-            total: reading.total.unwrap_or_else(|| reading.sum()),
-        }],
-        rows: reading
-            .components
+        columns: table
+            .columns
             .iter()
-            .map(|component| Component {
-                label: component.label.clone(),
-                amounts: vec![component.amount],
-                target: suggest(&component.label, group, positions, &previous),
+            .map(|column| Installment {
+                due: column.due.map(Date::iso),
+                total: column.total,
             })
+            .collect(),
+        rows: table::installments(table, &components)
+            .into_iter()
+            .map(|r| row(&r.label, r.amounts))
             .collect(),
     }
 }
@@ -788,7 +812,21 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
         }
         None => String::new(),
     };
-    let reading = bescheid::read(&scanned.rows);
+    let mut reading = bescheid::read(&scanned.rows);
+    let table = scanned
+        .table
+        .or_else(|| table::from_list(&scanned.rows, reading.total?));
+    // Der Bescheid gilt für das Jahr seiner Fälligkeiten
+    let year = table
+        .iter()
+        .flat_map(|t| &t.columns)
+        .filter_map(|c| c.due)
+        .map(|due| due.year)
+        .min();
+    if let Some(year) = year.filter(|year| reading.from.is_none_or(|from| from.year != *year)) {
+        reading.from = Date::new(year, 1, 1);
+        reading.to = Date::new(year, 12, 31);
+    }
     let db = &**state.db().await?;
     let (property_id, split) = model::split(db, id).await?;
     let positions = model::positions(db, property_id).await?;
@@ -797,7 +835,7 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
         .iter()
         .find(|p| p.id == split.position_id)
         .ok_or(AppError::NotFound)?;
-    let content = propose(&reading, group, &positions, &splits);
+    let content = propose(&reading, table.as_ref(), group, &positions, &splits);
     db.execute(
         "UPDATE operating_costs.splits SET
              title = CASE WHEN $2 = '' THEN title ELSE $2 END,
@@ -823,6 +861,20 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
     } else {
         "Texterkennung"
     };
+    if let Some(table) = &table {
+        let sum: i64 = table.columns.iter().map(|c| c.total).sum();
+        let hint = if table.consistent && reading.total.is_none_or(|total| total == sum) {
+            "Alle Summen gehen auf. Bitte prüfen und speichern."
+        } else {
+            "Die Summen gehen nicht auf, bitte die Beträge mit dem Bescheid vergleichen."
+        };
+        return Ok(format!(
+            "{source}: {} Raten mit {} Komponenten, zusammen {}. {hint}",
+            table.columns.len(),
+            content.rows.len(),
+            euro(sum)
+        ));
+    }
     Ok(match (content.rows.len(), reading.total) {
         (0, _) => format!(
             "{source}: keine Komponenten gefunden. Bitte die Beträge laut Bescheid eintragen."

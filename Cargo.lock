@@ -998,6 +998,7 @@ dependencies = [
  "lopdf",
  "ocrs",
  "rten",
+ "rten-imageproc",
  "serde",
  "serde_json",
  "tokio",

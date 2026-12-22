@@ -17,6 +17,8 @@ lopdf = { version = "0.48", default-features = false }
 # Texterkennung in reinem Rust, Modelle in modelle/
 ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
 rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+# Rechtecke der erkannten Wörter
+rten-imageproc = "0.28"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "signal", "time"] }

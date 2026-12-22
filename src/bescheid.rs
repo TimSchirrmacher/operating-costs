@@ -108,8 +108,22 @@ fn contains_fuzzy(text: &[char], keyword: &str) -> bool {
     fuzzy_errors(text, keyword).is_some()
 }
 
-/// Die Art, deren Stichwort am besten passt; bei gleich guten die erste
+/// Die Art, deren Stichwort am besten passt; bei gleich guten das längere Stichwort
 pub fn topic_of(text: &str) -> Option<&'static Topic> {
+    best_topic(text).map(|(_, topic)| topic)
+}
+
+/// Lesefehler im Stichwort der Bezeichnung, `None` ohne Stichwort
+pub fn errors(text: &str) -> Option<usize> {
+    best_topic(text).map(|(errors, _)| errors)
+}
+
+/// Betrag am Ende einer Zeile
+pub fn last_amount(row: &str) -> Option<i64> {
+    trailing_amount(&tokens(row)).map(|(amount, _)| amount)
+}
+
+fn best_topic(text: &str) -> Option<(usize, &'static Topic)> {
     let text = normalize(text);
     TOPICS
         .iter()
@@ -117,12 +131,15 @@ pub fn topic_of(text: &str) -> Option<&'static Topic> {
             topic
                 .keywords
                 .iter()
-                .filter_map(|keyword| fuzzy_errors(&text, keyword))
+                .filter_map(|keyword| {
+                    let errors = fuzzy_errors(&text, keyword)?;
+                    Some((errors, std::cmp::Reverse(keyword.len())))
+                })
                 .min()
-                .map(|errors| (errors, topic))
+                .map(|rank| (rank, topic))
         })
-        .min_by_key(|(errors, _)| *errors)
-        .map(|(_, topic)| topic)
+        .min_by_key(|(rank, _)| *rank)
+        .map(|((errors, _), topic)| (errors, topic))
 }
 
 /// Wörter, in denen die Texterkennung den Umlaut oder das ß nicht kennt
@@ -672,6 +689,8 @@ mod tests {
             Some("Niederschlagswasser")
         );
         assert_eq!(name("Niederschlagwasser"), Some("Niederschlagswasser"));
+        // näher an "Niederschlag" als an "Abwasser"
+        assert_eq!(name("Niederschlaaswasser"), Some("Niederschlagswasser"));
         assert_eq!(name("60-Liter-Beh?lter"), Some("Abfallgebühren"));
         assert_eq!(name("Biotonne 120-Liter-Behalter"), Some("Abfallgebühren"));
         assert_eq!(name("S2 Stra?enreinia.&"), Some("Straßenreinigung"));
