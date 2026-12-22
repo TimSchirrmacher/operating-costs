@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use tokio_postgres::{GenericClient, Row, error::SqlState};
+use tokio_postgres::{GenericClient, Row};
 
 use crate::{
     calc::{self, Key},
@@ -14,36 +14,9 @@ use crate::{
     web::AppError,
 };
 
-/// Fehlende Rechte oder Tabellen anderer Services: der Stack ist noch nicht eingerichtet
-pub fn is_missing_access(error: &tokio_postgres::Error) -> bool {
-    [
-        SqlState::INSUFFICIENT_PRIVILEGE,
-        SqlState::UNDEFINED_TABLE,
-        SqlState::INVALID_SCHEMA_NAME,
-        SqlState::UNDEFINED_COLUMN,
-    ]
-    .iter()
-    .any(|code| error.code() == Some(code))
-}
+pub use common::access::is_missing_access;
 
-/// Darf die Rolle die Tabelle eines anderen Service lesen? Vorher fragen statt den Fehler
-/// abzufangen: in einer Transaktion (Import) bricht ein Fehler sonst alles ab.
-pub async fn readable(
-    db: &impl GenericClient,
-    schema: &str,
-    table: &str,
-) -> Result<bool, AppError> {
-    Ok(db
-        .query_one(
-            "SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                            WHERE n.nspname = $1 AND c.relname = $2
-                              AND has_schema_privilege(n.oid, 'USAGE')
-                              AND has_table_privilege(c.oid, 'SELECT'))",
-            &[&schema, &table],
-        )
-        .await?
-        .get(0))
-}
+pub use common::access::readable;
 
 /// Fehler beim Lesen fremder Daten: fehlt das Recht, eine verständliche Seite
 fn foreign(what: &str) -> impl Fn(tokio_postgres::Error) -> AppError + '_ {

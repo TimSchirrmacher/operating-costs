@@ -126,12 +126,13 @@ Schema `operating_costs`, siehe [migrations/](migrations): Kostenpositionen, ihr
 
 ## Neue Version bauen
 
+Gebaut wird mit dem Skript aus [immobilien-stack](https://github.com/TimSchirrmacher/immobilien-stack#neue-version-eines-service-bauen), das Repo muss daneben liegen. Dort steht auch der gemeinsame Code (`common`).
+
 ```sh
-./build.sh "Was sich geändert hat"         # 0.1.0 -> 0.1.1
-./build.sh minor "Neue Funktion"           # 0.1.1 -> 0.2.0
+../immobilien-stack/build.sh operating-costs "Was sich geändert hat"
 ```
 
-Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhängigkeiten (`cargo audit`), baut und pusht nach `registry.vmtim.uk/operating-costs`, signiert das Image mit cosign und trägt die Version unten im Changelog ein. Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste Version mit `OPERATING_COSTS_TAG`.
+Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste Version mit `OPERATING_COSTS_TAG`.
 
 ## Changelog
 

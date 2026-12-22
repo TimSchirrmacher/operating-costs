@@ -1,0 +1,3 @@
+[general]
+# Seitenrahmen mit Menü und gemeinsame Teile stehen in immobilien-stack/common
+dirs = ["templates", "../immobilien-stack/common/templates"]

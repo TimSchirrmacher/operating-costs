@@ -17,8 +17,8 @@ use crate::{
         Statement, TenancyRow, UnitRow, is_missing_access,
     },
     split::{self, Expansion, Piece},
-    store::Store,
-    web::{AppError, Shared},
+    store,
+    web::{self, AppError, Shared},
 };
 
 /// Neue monatliche Vorauszahlung nach § 560 Abs. 4 BGB
@@ -750,7 +750,8 @@ pub async fn generate(
     let tenant = view
         .contract(letter.contract_id)
         .map_or(letter.tenant.clone(), |c| c.tenant().to_owned());
-    let file = Store::name(
+    let file = store::name(
+        web::FOLDER,
         letter.id,
         &view.statement.letter_date.iso(),
         "Betriebskosten",
@@ -1132,7 +1133,8 @@ mod tests {
                 item.retain(|key, _| !key.starts_with("gruppe"));
             }
         }
-        let templates = crate::tex::Templates::new("/nonexistent".into());
+        let templates =
+            common::tex::Templates::new("/nicht/vorhanden".into(), &crate::tex::TEMPLATES);
         assert!(templates.render("rahmen.tex", &old, None).is_err());
         for brief in old["briefe"].as_array_mut().unwrap() {
             *brief = complete(brief.take());
@@ -1261,7 +1263,8 @@ mod tests {
     /// landet das LaTeX dort, etwa für einen Probelauf mit latex-builder.
     #[test]
     fn renders_the_builtin_templates() {
-        let templates = crate::tex::Templates::new(std::path::PathBuf::from("/nicht-vorhanden"));
+        let templates =
+            common::tex::Templates::new("/nicht/vorhanden".into(), &crate::tex::TEMPLATES);
         let tex = templates
             .render("rahmen.tex", &sample::document().unwrap(), None)
             .unwrap();

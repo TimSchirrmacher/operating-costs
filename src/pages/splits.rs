@@ -25,8 +25,7 @@ use crate::{
     formula,
     model::{self, DraftShare, PositionRow, Property, ShareRow, SplitRow},
     scan::{self, Kind},
-    store::BESCHEIDE,
-    web::{AppError, PageResult, Shared, render},
+    web::{AppError, BESCHEIDE, PageResult, Shared, render},
 };
 
 /// Leere Zeilen unter den Komponenten, für fehlende
@@ -438,7 +437,7 @@ pub async fn upload(
         .await?
         .get(0);
     let file = format!("{BESCHEIDE}/{id:05}.{}", kind.extension());
-    state.files.save_scan(&file, &bytes).await?;
+    state.files.save_file(&file, &bytes).await?;
     db.execute(
         "UPDATE operating_costs.splits SET file = $2 WHERE id = $1",
         &[&id, &file],
@@ -453,7 +452,7 @@ pub async fn rescan(State(state): State<Shared>, Path(id): Path<i32>) -> PageRes
     let db = state.db().await?;
     let (_, split) = model::split(&**db, id).await?;
     let here = format!("{BASE}/bescheide/{id}");
-    let Some(bytes) = state.files.read_scan(&split.file).await? else {
+    let Some(bytes) = state.files.read_file(&split.file).await? else {
         return Ok(redirect_with(&here, "Die Datei des Bescheids fehlt."));
     };
     let notice = recognize(&state, &**db, id, bytes).await?;
@@ -479,7 +478,7 @@ async fn recognize(
     let preview = match &scanned.preview {
         Some(jpeg) => {
             let name = format!("{BESCHEIDE}/{id:05}-vorschau.jpg");
-            state.files.save_scan(&name, jpeg).await?;
+            state.files.save_file(&name, jpeg).await?;
             name
         }
         None => String::new(),
@@ -795,7 +794,7 @@ pub async fn delete(
     db.execute("DELETE FROM operating_costs.splits WHERE id = $1", &[&id])
         .await?;
     for file in [&split.file, &split.preview] {
-        if let Err(error) = state.files.delete_scan(file).await {
+        if let Err(error) = state.files.delete_file(file).await {
             eprintln!("Datei {file} nicht gelöscht: {error:#}");
         }
     }
@@ -809,7 +808,7 @@ pub async fn delete(
 pub async fn delete_files(state: &Shared, splits: &[SplitRow]) {
     for split in splits {
         for file in [&split.file, &split.preview] {
-            if let Err(error) = state.files.delete_scan(file).await {
+            if let Err(error) = state.files.delete_file(file).await {
                 eprintln!("Datei {file} nicht gelöscht: {error:#}");
             }
         }
@@ -825,7 +824,7 @@ async fn file_response(state: &Shared, id: i32, preview: bool) -> PageResult {
     }
     let content = state
         .files
-        .read_scan(name)
+        .read_file(name)
         .await?
         .ok_or(AppError::NotFound)?;
     let kind = name

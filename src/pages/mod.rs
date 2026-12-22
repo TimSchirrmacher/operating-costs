@@ -25,7 +25,7 @@ use crate::{
     exchange::{UPLOAD_LIMIT, iso_date},
     scan,
     session::encode,
-    web::{self, Shared},
+    web::Shared,
 };
 
 pub const BASE: &str = "/nebenkosten";
@@ -201,10 +201,6 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/vorlagen/{name}/zuruecksetzen",
             post(templates::reset),
         )
-        .route("/nebenkosten/health", get(web::health))
-        .route("/nebenkosten/static/app.css", get(web::css))
-        .route("/nebenkosten/static/datum.js", get(web::datum))
-        .route("/nebenkosten/static/favicon.svg", get(web::favicon))
 }
 
 pub fn redirect_with(path: &str, notice: &str) -> Response {
