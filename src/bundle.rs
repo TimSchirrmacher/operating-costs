@@ -16,6 +16,7 @@ use crate::{
     calc::{Key, Outcome},
     format::amount_input,
     model::{self, MeterRow, Settings, vacancy_key},
+    split,
     statement::View,
 };
 
@@ -84,7 +85,8 @@ pub struct Bundle {
     pub belege: Vec<Cost>,
     pub zaehler: Vec<Meter>,
     pub mietverhaeltnisse: Vec<Tenancy>,
-    /// Bescheide der Sammelpositionen mit ihren Komponenten
+    /// Bescheide der Sammelpositionen aus Dateien vor 0.16.0: Belege ohne `aufteilung` werden
+    /// im Verhältnis ihrer Beträge aufgeteilt
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bescheide: Vec<Notice>,
 }
@@ -136,7 +138,7 @@ pub struct Position {
     /// Abrechnungsart: "monthly", "quarterly", "half_yearly" oder "yearly" (Standard)
     #[serde(skip_serializing_if = "String::is_empty")]
     pub abrechnung: String,
-    /// Sammelposition, deren Belege laut Bescheid auch auf diese Position aufgeteilt werden
+    /// Sammelposition, deren Belege auch auf diese Position aufgeteilt werden
     #[serde(skip_serializing_if = "String::is_empty")]
     pub teil_von: String,
 }
@@ -155,6 +157,17 @@ pub struct Cost {
     pub rechnung: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notiz: String,
+    /// Bei Sammelpositionen die Beträge der Unterpositionen; was fehlt, wird nicht umgelegt
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aufteilung: Vec<CostShare>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CostShare {
+    /// Unterposition
+    pub position: String,
+    pub betrag: Text,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -315,27 +328,6 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             teil_von: p.parent_id.map(&position_name).unwrap_or_default(),
         })
         .collect();
-    let bescheide = view
-        .splits
-        .iter()
-        .filter(|s| s.draft.is_none())
-        .map(|s| Notice {
-            position: position_name(s.position_id),
-            titel: s.title.clone(),
-            von: s.from.iso(),
-            bis: s.to.map(|d| d.iso()).unwrap_or_default(),
-            gesamt: s.total.map(Text::cents).unwrap_or_default(),
-            anteile: s
-                .shares
-                .iter()
-                .map(|share| NoticeShare {
-                    bezeichnung: share.label.clone(),
-                    betrag: Text::cents(share.amount),
-                    position: share.position_id.map(&position_name).unwrap_or_default(),
-                })
-                .collect(),
-        })
-        .collect();
     let belege = view
         .costs
         .iter()
@@ -347,6 +339,20 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             betrag: Text::cents(c.amount),
             rechnung: c.formula.clone(),
             notiz: c.note.clone(),
+            aufteilung: split::find(&c.calc(), &view.known)
+                .filter(|_| view.groups.contains(&c.position_id))
+                .map(|found| {
+                    found
+                        .shares
+                        .iter()
+                        .filter(|(_, micro)| *micro != 0)
+                        .map(|(id, micro)| CostShare {
+                            position: position_name(*id),
+                            betrag: Text(exact(*micro)),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
         .collect();
     let zaehler = meters
@@ -462,8 +468,17 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
         belege,
         zaehler,
         mietverhaeltnisse,
-        bescheide,
+        bescheide: Vec::new(),
     }
+}
+
+/// Betrag in Euro mit so vielen Stellen, wie er braucht, mindestens zwei
+fn exact(micro: i128) -> String {
+    let digits = format!("{:09}", micro.abs());
+    let (euros, fraction) = digits.split_at(digits.len() - 8);
+    let fraction = fraction.trim_end_matches('0');
+    let sign = if micro < 0 { "-" } else { "" };
+    format!("{sign}{euros},{fraction:0<2}")
 }
 
 /// Ist der Text derselbe Name, ohne Rücksicht auf Groß- und Kleinschreibung?
@@ -593,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn exports_groups_and_notices() {
+    fn exports_groups_and_shares() {
         let view = crate::statement::sample::view();
         let bundle = export(&view, &[], &[]);
         let child = bundle
@@ -602,15 +617,20 @@ mod tests {
             .find(|p| p.name == "Straßenreinigung")
             .unwrap();
         assert_eq!(child.teil_von, "Grundbesitzabgaben");
-        let [notice] = bundle.bescheide.as_slice() else {
-            panic!("ein Bescheid erwartet")
-        };
-        assert_eq!(notice.position, "Grundbesitzabgaben");
-        assert_eq!(notice.anteile.len(), 3);
-        assert_eq!(notice.anteile[0].position, "Straßenreinigung");
-        assert_eq!(notice.anteile[2].position, "");
+        // Beleg 5 übernimmt die Aufteilung von Beleg 4, die Datei nennt sie bei beiden
+        let shared: Vec<&Cost> = bundle
+            .belege
+            .iter()
+            .filter(|c| !c.aufteilung.is_empty())
+            .collect();
+        assert_eq!(shared.len(), 2);
+        assert_eq!(shared[1].position, "Grundbesitzabgaben");
+        assert_eq!(shared[1].aufteilung[0].position, "Straßenreinigung");
+        assert_eq!(shared[1].aufteilung[0].betrag.as_str(), "10,00");
         let json = serde_json::to_vec(&bundle).unwrap();
-        assert_eq!(parse(&json).unwrap().bescheide.len(), 1);
+        assert_eq!(parse(&json).unwrap().belege.len(), bundle.belege.len());
+        assert_eq!(exact(-1_234_567_890), "-12,3456789");
+        assert_eq!(exact(5_000_000), "0,05");
     }
 
     #[test]

@@ -263,7 +263,7 @@ async fn page_with_mail(
                     header: true,
                     sub: false,
                     name: position.name.clone(),
-                    key: "laut Bescheid aufgeteilt".into(),
+                    key: "je Beleg aufgeteilt".into(),
                     total: euro(cost),
                     quantity_total: String::new(),
                     quantity_share: String::new(),

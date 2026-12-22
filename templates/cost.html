@@ -6,6 +6,7 @@
   <div class="actions"><a class="button secondary" href="{{ back }}">Zurück</a></div>
 </div>
 {% include "errors.html" %}
+{% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
 {% match transaction %}
 {% when Some with (t) %}
 <div class="panel">
@@ -40,6 +41,37 @@
     {% if id.is_none() %}<button type="submit" class="secondary" name="weiter" value="ja">Speichern und nächsten erfassen</button>{% endif %}
   </div>
 </form>
+{% if let Some(p) = panel %}
+<form class="panel stack" method="post" action="/nebenkosten/kosten/{{ p.cost_id }}/aufteilung">
+  <input type="hidden" name="anzeige_von" value="{{ form.anzeige_von }}">
+  <input type="hidden" name="anzeige_bis" value="{{ form.anzeige_bis }}">
+  <h2>Aufteilung<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Beträge der Unterpositionen von {{ p.group }} in diesem Beleg. Was zur Summe fehlt, wird nicht umgelegt.</span><span>Belege über dieselbe Summe ohne eigene Aufteilung übernehmen sie von selbst, der zeitlich nächste gilt.</span></span></span></h2>
+  <div class="linked"><span class="chip {{ p.state }}">{{ p.source }}</span>{% if let Some((id, name)) = p.notice %} <a class="small" href="/nebenkosten/bescheide/{{ id }}">{{ name }} öffnen</a>{% endif %}</div>
+  <div class="table-wrap">
+  <table class="shares">
+    <thead><tr><th>Unterposition</th><th class="num">Betrag</th></tr></thead>
+    <tbody>
+    {% for r in p.rows %}
+      <tr><td><a href="/nebenkosten/positionen/{{ r.position_id }}">{{ r.name }}</a></td><td class="amount-cell"><input name="betrag_{{ r.position_id }}" value="{{ r.amount }}" class="amount" inputmode="decimal" aria-label="{{ r.name }}"></td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      {% if !p.rest.is_empty() %}<tr><td>nicht umgelegt</td><td class="num">{{ p.rest }}</td></tr>{% endif %}
+      <tr><td>Beleg</td><td class="num">{{ p.amount }}</td></tr>
+    </tfoot>
+  </table>
+  </div>
+  <div class="actions">
+    <button type="submit">Aufteilung speichern</button>
+    {% if p.own %}<button type="submit" class="secondary" name="aktion" value="entfernen">Eigene Aufteilung entfernen</button>{% endif %}
+  </div>
+</form>
+<form class="panel actions" method="post" action="/nebenkosten/positionen/{{ p.group_id }}/bescheide" enctype="multipart/form-data">
+  <input type="file" name="datei" accept="application/pdf,image/*" required aria-label="Bescheid als PDF oder Foto">
+  <button type="submit" class="secondary">Bescheid hochladen</button>
+  <span class="help" tabindex="0">?<span class="help-text" role="tooltip">Liest die Beträge aus einer PDF oder einem Foto (JPEG, PNG, WebP, bis 25 MB). Nach dem Speichern gilt der Bescheid für alle Belege über die Summe einer seiner Raten.</span></span>
+</form>
+{% endif %}
 {% match id %}
 {% when Some with (cost_id) %}
 <form class="actions" method="post" action="/nebenkosten/kosten/{{ cost_id }}/loeschen">

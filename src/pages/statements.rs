@@ -655,12 +655,9 @@ pub async fn page(
                 sub: false,
                 name: position.name.clone(),
                 key: if unallocated == 0 {
-                    "laut Bescheid aufgeteilt".into()
+                    "je Beleg aufgeteilt".into()
                 } else {
-                    format!(
-                        "laut Bescheid aufgeteilt, {} nicht umgelegt",
-                        euro(unallocated)
-                    )
+                    format!("je Beleg aufgeteilt, {} nicht umgelegt", euro(unallocated))
                 },
                 cost: euro(cost),
                 quantity: String::new(),

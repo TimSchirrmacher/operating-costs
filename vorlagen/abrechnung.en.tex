@@ -105,7 +105,7 @@ Consumption: costs $\times$ your consumption $\div$ consumption of all units acc
 Per separate statement: your amount according to a separate statement, for example the heating cost statement.\par
 <% endif %>
 <% if brief.gruppen %>
-<< brief.gruppen|join(", ") >>: split among the indented items per assessment notice, in proportion to the amounts in the notice; each is allocated by its own key.\par
+<< brief.gruppen|join(", ") >>: each receipt is split among the indented items per assessment notice; each item is allocated by its own key.\par
 <% endif %>
 Costs with a service period extending beyond the accounting period are included to the day with the part that falls within the accounting period.\par
 }

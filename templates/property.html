@@ -29,7 +29,7 @@
     <tbody>
     {% for p in positions %}
       <tr>
-        <td{% if p.child %} class="sub"{% endif %}><a href="/nebenkosten/positionen/{{ p.id }}">{{ p.name }}</a>{% if p.group %} <span class="chip">aufgeteilt laut Bescheid</span>{% endif %}{% if !p.note.is_empty() %}<div class="small muted">{{ p.note }}</div>{% endif %}</td>
+        <td{% if p.child %} class="sub"{% endif %}><a href="/nebenkosten/positionen/{{ p.id }}">{{ p.name }}</a>{% if p.group %} <span class="chip">aufgeteilt</span>{% endif %}{% if !p.note.is_empty() %}<div class="small muted">{{ p.note }}</div>{% endif %}</td>
         <td>{% if p.group %}<span class="muted">bei den Unterpositionen</span>{% else %}{{ p.key }}{% endif %}</td>
         <td>{% if !p.group %}{{ p.cost_type }}{% endif %}</td>
         <td>{{ p.billing }}</td>

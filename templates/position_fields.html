@@ -19,7 +19,7 @@
     </select>
   </label>
   {% if !parents.is_empty() %}
-  <label><span>Teil von<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Unterposition einer Sammelposition wie Grundbesitzabgaben: Sie erhält laut Bescheid ihren Anteil an deren Belegen und steht im Schreiben eingerückt darunter. Den Bescheid lädt man bei der Sammelposition hoch.</span></span></span>
+  <label><span>Teil von<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Unterposition einer Sammelposition wie Grundbesitzabgaben: Sie erhält ihren Anteil an deren Belegen und steht im Schreiben eingerückt darunter. Aufgeteilt wird bei jedem Beleg oder mit einem Bescheid.</span></span></span>
     <select name="teil_von">
       <option value="">– keine –</option>
       {% for p in parents %}<option value="{{ p.value }}"{% if p.value == position.teil_von %} selected{% endif %}>{{ p.label }}</option>{% endfor %}

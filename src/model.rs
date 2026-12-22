@@ -11,6 +11,7 @@ use crate::{
     calc::{self, Key},
     date::Date,
     period::Billing,
+    split::Known,
     web::AppError,
 };
 
@@ -418,13 +419,21 @@ pub struct PositionRow {
     pub note: String,
     /// Abrechnungsart: für welchen Zeitraum eine Zahlung gilt
     pub billing: Billing,
-    /// Sammelposition, deren Belege laut Bescheid auch auf diese Position aufgeteilt werden
+    /// Sammelposition, deren Belege auch auf diese Position aufgeteilt werden
     pub parent_id: Option<i32>,
 }
 
 /// Sammelpositionen: Positionen mit Unterpositionen
 pub fn groups(positions: &[PositionRow]) -> std::collections::BTreeSet<i32> {
     positions.iter().filter_map(|p| p.parent_id).collect()
+}
+
+/// Sammelposition je Unterposition
+pub fn parents(positions: &[PositionRow]) -> std::collections::BTreeMap<i32, i32> {
+    positions
+        .iter()
+        .filter_map(|p| Some((p.id, p.parent_id?)))
+        .collect()
 }
 
 impl PositionRow {
@@ -588,29 +597,46 @@ pub async fn costs(db: &impl GenericClient, property_id: i32) -> Result<Vec<Cost
         .collect()
 }
 
-// Bescheide von Sammelpositionen
+// Aufteilung der Belege von Sammelpositionen
+
+/// Rate eines Bescheids
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Installment {
+    /// Fälligkeit wie "2025-02-15"; keine: der Bescheid nennt nur Jahresbeträge
+    pub due: Option<String>,
+    /// Cent
+    pub total: i64,
+}
 
 /// Komponente eines Bescheids
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
-pub struct ShareRow {
+pub struct Component {
     pub label: String,
-    /// Cent
-    pub amount: i64,
-    /// Unterposition; keine: wird nicht umgelegt
-    pub position_id: Option<i32>,
+    /// Cent je Rate
+    pub amounts: Vec<i64>,
+    /// "p12" für Position 12, "neu:Grundsteuer" für eine vorgeschlagene neue Unterposition,
+    /// leer für nicht umlegen
+    pub target: String,
 }
 
-/// Vorschlag der Texterkennung, noch nicht bestätigt
+impl Component {
+    pub fn position_id(&self) -> Option<i32> {
+        self.target.strip_prefix('p')?.parse().ok()
+    }
+
+    pub fn amount(&self, column: usize) -> i64 {
+        self.amounts.get(column).copied().unwrap_or(0)
+    }
+}
+
+/// Inhalt eines Bescheids: eine Spalte je Rate, eine Zeile je Komponente
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
-pub struct DraftShare {
-    pub label: String,
-    /// Wie eingegeben, z. B. "362,15"
-    pub amount: String,
-    /// "p12" für Position 12, "neu:Grundsteuer" für eine neue Unterposition, leer für nicht
-    /// umlegen
-    pub target: String,
+pub struct Content {
+    pub columns: Vec<Installment>,
+    pub rows: Vec<Component>,
 }
 
 #[derive(Clone, Debug)]
@@ -627,33 +653,141 @@ pub struct SplitRow {
     pub file_name: String,
     pub preview: String,
     pub recognized: String,
-    /// Noch nicht bestätigter Vorschlag; zählt in keiner Abrechnung
-    pub draft: Option<Vec<DraftShare>>,
+    pub content: Content,
+    /// Geprüft und gespeichert; vorher zählt der Bescheid nicht
+    pub confirmed: bool,
     /// Wird gerade gelesen
     pub scanning: bool,
     /// Ergebnis des letzten Lesens
     pub scan_note: String,
-    pub shares: Vec<ShareRow>,
 }
 
 impl SplitRow {
-    pub fn sum(&self) -> i64 {
-        self.shares.iter().map(|s| s.amount).sum()
+    pub fn name(&self) -> &str {
+        match self.title.trim() {
+            "" => "Bescheid",
+            title => title,
+        }
     }
 
-    /// Für die Rechnung, nur bestätigte
-    pub fn calc(&self) -> Option<crate::split::Bescheid> {
-        self.draft.is_none().then(|| crate::split::Bescheid {
-            id: self.id,
-            position_id: self.position_id,
-            from: self.from,
-            shares: self
-                .shares
-                .iter()
-                .map(|s| (s.position_id, s.amount))
-                .collect(),
-        })
+    /// Fälligkeit einer Rate, ohne Angabe der Beginn des Bescheids
+    pub fn due(&self, column: usize) -> Date {
+        self.content
+            .columns
+            .get(column)
+            .and_then(|c| Date::parse(c.due.as_deref()?))
+            .unwrap_or(self.from)
     }
+
+    /// Die Raten als bekannte Aufteilungen für Belege über dieselbe Summe
+    pub fn known(&self) -> Vec<Known> {
+        if !self.confirmed {
+            return Vec::new();
+        }
+        self.content
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| column.total != 0)
+            .map(|(index, column)| {
+                let mut shares: Vec<(i32, i128)> = Vec::new();
+                for row in &self.content.rows {
+                    let Some(id) = row.position_id() else {
+                        continue;
+                    };
+                    let micro = i128::from(row.amount(index)) * calc::MICRO;
+                    match shares.iter_mut().find(|(p, _)| *p == id) {
+                        Some((_, sum)) => *sum += micro,
+                        None => shares.push((id, micro)),
+                    }
+                }
+                Known {
+                    group: self.position_id,
+                    amount: column.total,
+                    date: self.due(index),
+                    cost_id: None,
+                    notice_id: Some(self.id),
+                    shares,
+                }
+            })
+            .collect()
+    }
+}
+
+/// Bekannte Aufteilungen eines Objekts: die eigenen der Belege und die Raten der Bescheide
+pub async fn known_splits(
+    db: &impl GenericClient,
+    property_id: i32,
+    notices: &[SplitRow],
+) -> Result<Vec<Known>, AppError> {
+    let rows = db
+        .query(
+            "SELECT s.cost_id, c.position_id, round(s.amount * 100)::bigint,
+                    to_char(c.service_from, 'YYYY-MM-DD'), s.split_id,
+                    array(SELECT x.position_id FROM operating_costs.cost_shares x
+                          WHERE x.cost_id = s.cost_id ORDER BY x.position_id),
+                    array(SELECT round(x.amount * 100000000)::bigint
+                          FROM operating_costs.cost_shares x
+                          WHERE x.cost_id = s.cost_id ORDER BY x.position_id)
+             FROM operating_costs.cost_splits s
+             JOIN operating_costs.costs c ON c.id = s.cost_id
+             JOIN operating_costs.positions p ON p.id = c.position_id
+             WHERE p.property_id = $1
+             ORDER BY c.service_from, s.cost_id",
+            &[&property_id],
+        )
+        .await?;
+    let mut known = Vec::new();
+    for row in &rows {
+        let ids: Vec<i32> = row.get(5);
+        let amounts: Vec<i64> = row.get(6);
+        known.push(Known {
+            cost_id: Some(row.get(0)),
+            group: row.get(1),
+            amount: row.get(2),
+            date: required_date(row, 3)?,
+            notice_id: row.get(4),
+            shares: ids
+                .into_iter()
+                .zip(amounts.into_iter().map(i128::from))
+                .collect(),
+        });
+    }
+    known.extend(notices.iter().flat_map(SplitRow::known));
+    Ok(known)
+}
+
+/// Eigene Aufteilung eines Belegs: (Unterposition, Millionstel Cent)
+pub async fn save_cost_split(
+    db: &impl GenericClient,
+    cost_id: i32,
+    notice_id: Option<i32>,
+    shares: &[(i32, i128)],
+) -> Result<(), AppError> {
+    db.execute(
+        "DELETE FROM operating_costs.cost_splits WHERE cost_id = $1",
+        &[&cost_id],
+    )
+    .await?;
+    db.execute(
+        "INSERT INTO operating_costs.cost_splits (cost_id, split_id, amount)
+         SELECT id, $2, amount FROM operating_costs.costs WHERE id = $1",
+        &[&cost_id, &notice_id],
+    )
+    .await?;
+    for (position_id, micro) in shares.iter().filter(|(_, micro)| *micro != 0) {
+        db.execute(
+            "INSERT INTO operating_costs.cost_shares (cost_id, position_id, amount)
+             VALUES ($1, $2, round($3::bigint / 100000000.0, 8))",
+            &[
+                &cost_id,
+                position_id,
+                &i64::try_from(*micro).map_err(anyhow::Error::from)?,
+            ],
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn split_rows(
@@ -666,13 +800,8 @@ async fn split_rows(
             &format!(
                 "SELECT s.id, s.position_id, s.title, to_char(s.valid_from, 'YYYY-MM-DD'),
                         to_char(s.valid_to, 'YYYY-MM-DD'), round(s.total * 100)::bigint, s.file,
-                        s.file_name, s.preview, s.recognized, s.draft,
-                        coalesce((SELECT jsonb_agg(jsonb_build_object(
-                                     'label', x.label,
-                                     'amount', round(x.amount * 100)::bigint,
-                                     'position_id', x.position_id) ORDER BY x.sort)
-                                  FROM operating_costs.split_shares x WHERE x.split_id = s.id),
-                                 '[]'), s.scanning, s.scan_note
+                        s.file_name, s.preview, s.recognized, s.reading, s.confirmed, s.scanning,
+                        s.scan_note
                  FROM operating_costs.splits s
                  JOIN operating_costs.positions p ON p.id = s.position_id
                  WHERE {condition}
@@ -683,8 +812,6 @@ async fn split_rows(
         .await?;
     rows.iter()
         .map(|row| {
-            let draft: Option<serde_json::Value> = row.get(10);
-            let shares: serde_json::Value = row.get(11);
             Ok(SplitRow {
                 id: row.get(0),
                 position_id: row.get(1),
@@ -696,10 +823,10 @@ async fn split_rows(
                 file_name: row.get(7),
                 preview: row.get(8),
                 recognized: row.get(9),
+                content: serde_json::from_value(row.get(10)).unwrap_or_default(),
+                confirmed: row.get(11),
                 scanning: row.get(12),
                 scan_note: row.get(13),
-                draft: draft.and_then(|d| serde_json::from_value(d).ok()),
-                shares: serde_json::from_value(shares).unwrap_or_default(),
             })
         })
         .collect()

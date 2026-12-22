@@ -12,9 +12,10 @@ use super::{BASE, ConfirmForm, NoticeQuery, optional_date, redirect_with};
 use crate::{
     calc::Key,
     filters,
-    format::decimal,
+    format::{decimal, euro},
     model::{self, COST_TYPES, Category, MeterRow, PositionRow, Property, UnitRow},
     period::Billing,
+    split,
     web::{AppError, PageResult, Shared, render},
 };
 
@@ -640,13 +641,23 @@ pub struct ChildView {
     pub name: String,
 }
 
+/// Bescheid einer Sammelposition
 pub struct SplitView {
     pub id: i32,
     pub title: String,
     pub from: String,
-    pub parts: String,
+    pub columns: usize,
     pub sum: String,
-    pub draft: bool,
+    pub confirmed: bool,
+}
+
+/// Beleg einer Sammelposition mit seiner Aufteilung
+pub struct SharedCost {
+    pub id: i32,
+    pub service: String,
+    pub amount: String,
+    /// Woher die Aufteilung stammt, leer ohne
+    pub source: String,
 }
 
 #[derive(Template)]
@@ -670,6 +681,7 @@ struct PositionPage {
     parent: Option<ChildView>,
     children: Vec<ChildView>,
     splits: Vec<SplitView>,
+    shared: Vec<SharedCost>,
 }
 
 async fn position_view(
@@ -691,6 +703,25 @@ async fn position_view(
         )
         .await?
         .get(0);
+    let shared = if positions.iter().any(|p| p.parent_id == Some(id)) {
+        let known = model::known_splits(db, property_id, &splits).await?;
+        let costs = model::costs(db, property_id).await?;
+        costs
+            .iter()
+            .filter(|c| c.position_id == id)
+            .rev()
+            .map(|c| SharedCost {
+                id: c.id,
+                service: format!("{} – {}", c.from, c.to),
+                amount: euro(c.amount),
+                source: split::find(&c.calc(), &known).map_or_else(String::new, |found| {
+                    super::shares::describe(c, found, &costs, &splits)
+                }),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut kinds: Vec<String> = model::meter_source(db, property_id)
         .await?
         .meters
@@ -729,40 +760,16 @@ async fn position_view(
             .iter()
             .filter(|s| s.position_id == id)
             .rev()
-            .map(|s| {
-                let draft = s.draft.as_ref();
-                SplitView {
-                    id: s.id,
-                    title: if s.title.trim().is_empty() {
-                        "Bescheid".into()
-                    } else {
-                        s.title.clone()
-                    },
-                    from: s.from.to_string(),
-                    parts: match draft {
-                        Some(draft) => format!("{} vorgeschlagen", draft.len()),
-                        None => s
-                            .shares
-                            .iter()
-                            .map(|share| {
-                                let target = share
-                                    .position_id
-                                    .and_then(|id| positions.iter().find(|p| p.id == id))
-                                    .map_or("nicht umgelegt", |p| p.name.as_str());
-                                format!("{} → {target}", share.label)
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    },
-                    sum: if draft.is_some() {
-                        String::new()
-                    } else {
-                        crate::format::euro(s.sum())
-                    },
-                    draft: draft.is_some(),
-                }
+            .map(|s| SplitView {
+                id: s.id,
+                title: s.name().to_owned(),
+                from: s.from.to_string(),
+                columns: s.content.columns.len(),
+                sum: euro(s.content.columns.iter().map(|c| c.total).sum()),
+                confirmed: s.confirmed,
             })
             .collect(),
+        shared,
         property,
     })
 }

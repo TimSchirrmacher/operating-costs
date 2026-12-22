@@ -103,7 +103,7 @@ Verbrauch: Kosten $\times$ Ihr Verbrauch $\div$ Verbrauch aller Einheiten laut Z
 lt. Abrechnung: Ihr Betrag laut gesonderter Abrechnung, zum Beispiel der Heizkostenabrechnung.\par
 <% endif %>
 <% if brief.gruppen %>
-<< brief.gruppen|join(", ") >>: laut Bescheid auf die eingerückten Kostenpositionen aufgeteilt, im Verhältnis der Beträge im Bescheid; jede wird mit ihrem eigenen Schlüssel verteilt.\par
+<< brief.gruppen|join(", ") >>: jeder Beleg ist laut Bescheid auf die eingerückten Kostenpositionen aufgeteilt; jede wird mit ihrem eigenen Schlüssel verteilt.\par
 <% endif %>
 Kosten mit einem Leistungszeitraum über den Abrechnungszeitraum hinaus zählen tagesgenau mit dem Teil, der in den Abrechnungszeitraum fällt.\par
 }

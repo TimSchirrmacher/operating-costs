@@ -14,7 +14,7 @@ use axum::{
 };
 use tokio_postgres::GenericClient;
 
-use super::{BASE, optional_date, parse_date, statements::sync_letters};
+use super::{BASE, optional_date, parse_date, shares, statements::sync_letters};
 use crate::{
     bundle::{self, Bundle, same, share_a_name},
     calc::Key,
@@ -22,7 +22,10 @@ use crate::{
     exchange::{Outcome, counts, upload},
     format::parse_amount,
     formula,
-    model::{self, ContractRow, MeterRow, PositionRow, Property, Statement, UnitRow},
+    model::{
+        self, Component, Content, ContractRow, Installment, MeterRow, PositionRow, Property,
+        Statement, UnitRow,
+    },
     period::Billing,
     statement::View,
     store::slug,
@@ -168,7 +171,7 @@ async fn run(
 
     let positions = import_positions(db, property.id, bundle, &mut errors).await?;
     import_costs(db, property.id, bundle, &positions, &mut errors).await?;
-    import_notices(db, bundle, &positions, &mut errors).await?;
+    import_notices(db, property.id, bundle, &positions, &mut errors).await?;
     let note = format!("Import Abrechnung {} – {}", from, to);
     import_meters(db, property.id, &units, bundle, &note, &mut errors).await?;
     if !errors.0.is_ok() {
@@ -600,14 +603,17 @@ async fn import_positions(
     Ok(positions)
 }
 
-/// Bescheide der Sammelpositionen; gleiche (Position, gilt ab, Titel) werden übersprungen
+/// Bescheide aus Dateien vor 0.16.0; gleiche (Position, gilt ab, Titel) werden übersprungen.
+/// Neue teilen die Belege ohne Aufteilung im Verhältnis ihrer Beträge auf.
 async fn import_notices(
     db: &impl GenericClient,
+    property_id: i32,
     bundle: &Bundle,
     positions: &[PositionRow],
     errors: &mut Error<'_>,
 ) -> Result<(), AppError> {
     let mut created = 0;
+    let mut new = Vec::new();
     for (index, notice) in bundle.bescheide.iter().enumerate() {
         let place = format!("Bescheid {} ({})", index + 1, notice.titel.trim());
         let find = |name: &str| positions.iter().find(|p| same(&p.name, name));
@@ -672,25 +678,43 @@ async fn import_notices(
         if exists.is_some() || !errors.0.is_ok() {
             continue;
         }
+        let content = Content {
+            columns: vec![Installment {
+                due: None,
+                total: shares.iter().map(|(_, amount, _)| amount).sum(),
+            }],
+            rows: shares
+                .into_iter()
+                .map(|(label, amount, id)| Component {
+                    label,
+                    amounts: vec![amount],
+                    target: id.map(|id| format!("p{id}")).unwrap_or_default(),
+                })
+                .collect(),
+        };
         let id: i32 = db
             .query_one(
-                "INSERT INTO operating_costs.splits (position_id, title, valid_from, valid_to, total)
-                 VALUES ($1, $2, $3::text::date, $4::text::date, round($5::bigint / 100.0, 2))
+                "INSERT INTO operating_costs.splits
+                     (position_id, title, valid_from, valid_to, total, reading, confirmed)
+                 VALUES ($1, $2, $3::text::date, $4::text::date, round($5::bigint / 100.0, 2), $6,
+                         true)
                  RETURNING id",
-                &[&group.id, &title, &from.iso(), &to.map(Date::iso), &total],
+                &[
+                    &group.id,
+                    &title,
+                    &from.iso(),
+                    &to.map(Date::iso),
+                    &total,
+                    &serde_json::to_value(&content)?,
+                ],
             )
             .await?
             .get(0);
-        for (sort, (label, amount, position_id)) in (0i16..).zip(&shares) {
-            db.execute(
-                "INSERT INTO operating_costs.split_shares
-                     (split_id, sort, label, amount, position_id)
-                 VALUES ($1, $2, $3, round($4::bigint / 100.0, 2), $5)",
-                &[&id, &sort, label, amount, position_id],
-            )
-            .await?;
-        }
+        new.push(id);
         created += 1;
+    }
+    if errors.0.is_ok() {
+        shares::apply_all(db, property_id, &new).await?;
     }
     if !bundle.bescheide.is_empty() {
         errors.0.summary.push(format!(
@@ -767,20 +791,49 @@ async fn import_costs(
         } else {
             ""
         };
-        db.execute(
-            "INSERT INTO operating_costs.costs
-                 (position_id, amount, formula, service_from, service_to, note)
-             VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6)",
-            &[
-                &position.id,
-                &amount,
-                &formula,
-                &from.iso(),
-                &to.iso(),
-                &cost.notiz.trim(),
-            ],
-        )
-        .await?;
+        let mut parts = Vec::new();
+        for share in &cost.aufteilung {
+            let child = positions
+                .iter()
+                .find(|p| same(&p.name, &share.position) && p.parent_id == Some(position.id));
+            match (child, formula::evaluate_micro(share.betrag.as_str())) {
+                (Some(child), Ok(Some(micro))) => parts.push((child.id, micro)),
+                (None, _) => errors.push(
+                    &place,
+                    format!(
+                        "{} ist keine Unterposition von {}.",
+                        share.position.trim(),
+                        position.name
+                    ),
+                ),
+                (_, Ok(None)) => {
+                    errors.push(&place, format!("{}: Der Betrag fehlt.", share.position));
+                }
+                (_, Err(message)) => {
+                    errors.push(&place, format!("{}: {message}", share.position));
+                }
+            }
+        }
+        let id: i32 = db
+            .query_one(
+                "INSERT INTO operating_costs.costs
+                     (position_id, amount, formula, service_from, service_to, note)
+                 VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6)
+                 RETURNING id",
+                &[
+                    &position.id,
+                    &amount,
+                    &formula,
+                    &from.iso(),
+                    &to.iso(),
+                    &cost.notiz.trim(),
+                ],
+            )
+            .await?
+            .get(0);
+        if !parts.is_empty() {
+            model::save_cost_split(db, id, None, &parts).await?;
+        }
         created += 1;
     }
     errors.0.summary.push(format!(

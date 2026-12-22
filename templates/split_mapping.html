@@ -1,0 +1,23 @@
+  <form class="stack" method="post" action="/nebenkosten/bescheide/{{ id }}/zuordnung">
+    {% if !mapping.is_empty() %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Komponente laut Bescheid</th><th class="num">Betrag</th><th>Unterposition<span class="help end" tabindex="0">?<span class="help-text" role="tooltip">Mehrere Komponenten können zur selben Unterposition gehören, etwa Rest- und Biomüll. „Neu“ legt sie nach Wohnfläche an; Schlüssel und Kostenart danach bei der Position prüfen. „Nicht umlegen“ passt etwa für Mahngebühren.</span></span></th></tr></thead>
+      <tbody>
+      {% for r in mapping %}
+        <tr>
+          <td>{{ r.label }}</td>
+          <td class="num">{{ r.amount }}</td>
+          <td><select name="ziel_{{ r.index }}" aria-label="Unterposition für {{ r.label }}">{% for c in r.choices %}<option value="{{ c.value }}"{% if c.value == r.target %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    <div class="fields">
+      {% if !free.is_empty() %}<label>Weitere Position <select name="weitere"><option value="">–</option>{% for c in free %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}</select></label>{% endif %}
+      <label>Weitere neue Unterposition <input name="neu" maxlength="100"></label>
+    </div>
+    <div class="actions"><button type="submit"{% if !pending %} class="secondary"{% endif %}>Zuordnung übernehmen</button></div>
+  </form>

@@ -8,6 +8,7 @@ mod mapping;
 mod overview;
 mod readings;
 mod setup;
+mod shares;
 mod splits;
 mod statements;
 mod templates;
@@ -75,6 +76,7 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/bescheide/{id}",
             get(splits::page).post(splits::save),
         )
+        .route("/nebenkosten/bescheide/{id}/zuordnung", post(splits::map))
         .route("/nebenkosten/bescheide/{id}/stand", get(splits::progress))
         .route("/nebenkosten/bescheide/{id}/erkennen", post(splits::rescan))
         .route("/nebenkosten/bescheide/{id}/loeschen", post(splits::delete))
@@ -133,6 +135,7 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/kosten/{id}",
             get(costs::edit_form).post(costs::update),
         )
+        .route("/nebenkosten/kosten/{id}/aufteilung", post(shares::save))
         .route("/nebenkosten/kosten/{id}/loeschen", post(costs::delete))
         .route("/nebenkosten/umsaetze/{id}/ignorieren", post(costs::ignore))
         .route(

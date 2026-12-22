@@ -1,6 +1,8 @@
 //! Bescheide von Sammelpositionen (z. B. Grundbesitzabgaben): als PDF oder Foto hochladen, die
-//! erkannten Komponenten prüfen und korrigieren, jeder eine Unterposition zuordnen. Erst der
-//! gespeicherte Bescheid teilt die Belege der Sammelposition auf (src/split.rs).
+//! erkannten Komponenten den Unterpositionen zuordnen, dann die Beträge je Unterposition und
+//! Rate prüfen. Der gespeicherte Bescheid teilt Belege über die Summe einer Rate auf
+//! (src/split.rs); übrige Belege seines Zeitraums bekommen eine eigene Aufteilung im
+//! Verhältnis der Beträge.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -17,7 +19,7 @@ use axum::{
 use tokio_postgres::GenericClient;
 
 use super::{
-    BASE, ConfirmForm, Fields, NoticeQuery, field, optional_date, parse_date, redirect_with,
+    BASE, ConfirmForm, Fields, NoticeQuery, field, optional_date, parse_date, redirect_with, shares,
 };
 use crate::{
     bescheid::{self, Topic},
@@ -26,25 +28,47 @@ use crate::{
     filters,
     format::{amount_input, euro},
     formula,
-    model::{self, DraftShare, PositionRow, Property, ShareRow, SplitRow},
+    model::{self, Component, Content, Installment, PositionRow, Property, SplitRow},
     scan::{self, Kind},
+    split,
     web::{AppError, BESCHEIDE, PageResult, Shared, render},
 };
-
-/// Leere Zeilen unter den Komponenten, für fehlende
-const EXTRA_ROWS: usize = 3;
 
 pub struct Choice {
     pub value: String,
     pub label: String,
 }
 
-pub struct RowView {
+/// Komponente mit der Wahl ihrer Unterposition
+pub struct MappingRow {
     pub index: usize,
     pub label: String,
     pub amount: String,
     pub target: String,
     pub choices: Vec<Choice>,
+}
+
+/// Rate des Bescheids
+pub struct ColumnView {
+    pub index: usize,
+    pub due: String,
+    pub total: String,
+    /// Was der Summe fehlt: "" oder ein Betrag
+    pub rest: String,
+}
+
+pub struct ShareView {
+    pub position_id: i32,
+    pub name: String,
+    pub cells: Vec<String>,
+    pub sum: String,
+}
+
+pub struct CostView {
+    pub id: i32,
+    pub service: String,
+    pub amount: String,
+    pub text: String,
 }
 
 #[derive(Template)]
@@ -56,17 +80,27 @@ struct Page {
     property: Property,
     group: PositionRow,
     id: i32,
-    draft: bool,
+    confirmed: bool,
+    name: String,
     title: String,
     from: String,
     to: String,
     total: String,
-    rows: Vec<RowView>,
-    count: usize,
+    /// Komponenten ohne Unterposition sind noch zuzuordnen
+    pending: bool,
+    mapping: Vec<MappingRow>,
+    free: Vec<Choice>,
+    columns: Vec<ColumnView>,
+    /// Einer Rate fehlt etwas zur Summe
+    left_over: bool,
+    rows: Vec<ShareView>,
+    /// Zugeordnet zu „nicht umlegen“
+    left_out: Vec<String>,
     sum: String,
     /// "ok", "late" (weicht ab) oder leer (kein Gesamtbetrag)
     check: &'static str,
     difference: String,
+    costs: Vec<CostView>,
     file: bool,
     file_name: String,
     preview: bool,
@@ -75,59 +109,108 @@ struct Page {
     progress: Option<ProgressView>,
 }
 
-/// Eingaben wie im Formular
+/// Eingaben der Aufteilung wie im Formular
 struct Inputs {
     title: String,
     from: String,
     to: String,
     total: String,
-    rows: Vec<DraftShare>,
+    /// Je Rate Fälligkeit, Summe und die Beträge der Unterpositionen
+    columns: Vec<InputColumn>,
+}
+
+#[derive(Default)]
+struct InputColumn {
+    due: String,
+    total: String,
+    amounts: Vec<(i32, String)>,
+}
+
+impl InputColumn {
+    fn is_empty(&self) -> bool {
+        self.due.is_empty()
+            && self.total.is_empty()
+            && self.amounts.iter().all(|(_, amount)| amount.is_empty())
+    }
+
+    fn amount(&self, position_id: i32) -> &str {
+        self.amounts
+            .iter()
+            .find(|(id, _)| *id == position_id)
+            .map_or("", |(_, amount)| amount)
+    }
+}
+
+/// Betrag einer Eingabe, ungültige zählen als 0
+fn cents(text: &str) -> i64 {
+    formula::evaluate(text).ok().flatten().unwrap_or(0)
 }
 
 impl Inputs {
-    fn from_split(split: &SplitRow) -> Self {
-        let rows = match &split.draft {
-            Some(draft) => draft.clone(),
-            None => split
-                .shares
-                .iter()
-                .map(|share| DraftShare {
-                    label: share.label.clone(),
-                    amount: amount_input(share.amount),
-                    target: share
-                        .position_id
-                        .map(|id| format!("p{id}"))
-                        .unwrap_or_default(),
-                })
-                .collect(),
+    fn from_split(split: &SplitRow, children: &[&PositionRow]) -> Self {
+        let filled = |amount: i64| {
+            if amount == 0 {
+                String::new()
+            } else {
+                amount_input(amount)
+            }
         };
+        let columns = split
+            .content
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| InputColumn {
+                due: column.due.clone().unwrap_or_default(),
+                total: filled(column.total),
+                amounts: children
+                    .iter()
+                    .map(|child| {
+                        let amount = split
+                            .content
+                            .rows
+                            .iter()
+                            .filter(|row| row.position_id() == Some(child.id))
+                            .map(|row| row.amount(index))
+                            .sum();
+                        (child.id, filled(amount))
+                    })
+                    .collect(),
+            })
+            .collect();
         Self {
             title: split.title.clone(),
             from: split.from.iso(),
             to: split.to.map(Date::iso).unwrap_or_default(),
             total: split.total.map(amount_input).unwrap_or_default(),
-            rows,
+            columns,
         }
     }
 
-    fn from_fields(fields: &Fields) -> Self {
-        let count: usize = field(fields, "zeilen").parse().unwrap_or(0).min(200);
+    fn from_fields(fields: &Fields, children: &[&PositionRow]) -> Self {
+        let count: usize = field(fields, "raten").parse().unwrap_or(0).min(MAX_COLUMNS);
+        let text = |name: String| field(fields, &name).trim().to_owned();
         Self {
-            title: field(fields, "titel").trim().to_owned(),
-            from: field(fields, "von").to_owned(),
-            to: field(fields, "bis").to_owned(),
-            total: field(fields, "gesamt").trim().to_owned(),
-            rows: (0..count)
-                .map(|i| DraftShare {
-                    label: field(fields, &format!("bez_{i}")).trim().to_owned(),
-                    amount: field(fields, &format!("betrag_{i}")).trim().to_owned(),
-                    target: field(fields, &format!("ziel_{i}")).to_owned(),
+            title: text("titel".into()),
+            from: text("von".into()),
+            to: text("bis".into()),
+            total: text("gesamt".into()),
+            columns: (0..count)
+                .map(|c| InputColumn {
+                    due: text(format!("faellig_{c}")),
+                    total: text(format!("summe_{c}")),
+                    amounts: children
+                        .iter()
+                        .map(|child| (child.id, text(format!("betrag_{}_{c}", child.id))))
+                        .collect(),
                 })
-                .filter(|row| !row.label.is_empty() || !row.amount.is_empty())
                 .collect(),
         }
     }
 }
+
+/// Höchstens so viele Raten hat ein Bescheid
+const MAX_COLUMNS: usize = 24;
 
 fn has_children(positions: &[PositionRow], id: i32) -> bool {
     positions.iter().any(|p| p.parent_id == Some(id))
@@ -144,6 +227,9 @@ fn same_topic(name: &str, topic: &Topic) -> bool {
     bescheid::topic_of(name).is_some_and(|t| t.name == topic.name)
 }
 
+/// Zwischen den Bezeichnungen mehrerer Komponenten einer Unterposition
+const JOIN: &str = " + ";
+
 /// Unterposition für eine Komponente: wie in einem früheren Bescheid dieser Position, sonst
 /// eine Unterposition oder freie Position derselben Art, sonst eine neue mit dem Namen der Art.
 /// Leer: nicht umlegen.
@@ -151,7 +237,7 @@ fn suggest(
     label: &str,
     group: &PositionRow,
     positions: &[PositionRow],
-    previous: &[&ShareRow],
+    previous: &[&Component],
 ) -> String {
     let key = |text: &str| -> String {
         bescheid::normalize(text)
@@ -159,12 +245,13 @@ fn suggest(
             .filter(char::is_ascii_alphabetic)
             .collect()
     };
-    if let Some(share) = previous
-        .iter()
-        .find(|share| !key(label).is_empty() && key(&share.label) == key(label))
-    {
-        return share
-            .position_id
+    let wanted = key(label);
+    // Nach dem Speichern stehen Komponenten derselben Unterposition in einer Zeile
+    if let Some(earlier) = previous.iter().find(|earlier| {
+        !wanted.is_empty() && earlier.label.split(JOIN).any(|part| key(part) == wanted)
+    }) {
+        return earlier
+            .position_id()
             .filter(|id| positions.iter().any(|p| p.id == *id))
             .map(|id| format!("p{id}"))
             .unwrap_or_default();
@@ -196,21 +283,49 @@ fn propose(
     group: &PositionRow,
     positions: &[PositionRow],
     splits: &[SplitRow],
-) -> Vec<DraftShare> {
+) -> Content {
     // Frühere Zuordnungen dieser Position, die neuesten zuerst
     let mut earlier: Vec<&SplitRow> = splits
         .iter()
-        .filter(|s| s.position_id == group.id && s.draft.is_none())
+        .filter(|s| s.position_id == group.id && s.confirmed)
         .collect();
     earlier.sort_by_key(|s| std::cmp::Reverse((s.from, s.id)));
-    let previous: Vec<&ShareRow> = earlier.iter().flat_map(|s| s.shares.iter()).collect();
-    reading
-        .components
+    let previous: Vec<&Component> = earlier.iter().flat_map(|s| &s.content.rows).collect();
+    Content {
+        columns: vec![Installment {
+            due: None,
+            total: reading.total.unwrap_or_else(|| reading.sum()),
+        }],
+        rows: reading
+            .components
+            .iter()
+            .map(|component| Component {
+                label: component.label.clone(),
+                amounts: vec![component.amount],
+                target: suggest(&component.label, group, positions, &previous),
+            })
+            .collect(),
+    }
+}
+
+/// Muss die Komponente noch zugeordnet werden?
+fn is_pending(row: &Component, group: &PositionRow, positions: &[PositionRow]) -> bool {
+    !row.target.is_empty()
+        && !row.position_id().is_some_and(|id| {
+            positions
+                .iter()
+                .any(|p| p.id == id && p.parent_id == Some(group.id))
+        })
+}
+
+/// Eigenständige Positionen, die Unterposition werden können
+fn free_positions(group: &PositionRow, positions: &[PositionRow]) -> Vec<Choice> {
+    positions
         .iter()
-        .map(|component| DraftShare {
-            label: component.label.clone(),
-            amount: amount_input(component.amount),
-            target: suggest(&component.label, group, positions, &previous),
+        .filter(|p| p.parent_id.is_none() && can_join(positions, group, p))
+        .map(|p| Choice {
+            value: format!("p{}", p.id),
+            label: format!("{} (wird Unterposition)", p.name),
         })
         .collect()
 }
@@ -219,7 +334,7 @@ fn propose(
 fn choices(
     group: &PositionRow,
     positions: &[PositionRow],
-    row: &DraftShare,
+    row: &Component,
     news: &BTreeSet<String>,
 ) -> Vec<Choice> {
     let mut choices = vec![Choice {
@@ -232,15 +347,7 @@ fn choices(
             label: position.name.clone(),
         });
     }
-    for position in positions
-        .iter()
-        .filter(|p| p.parent_id.is_none() && can_join(positions, group, p))
-    {
-        choices.push(Choice {
-            value: format!("p{}", position.id),
-            label: format!("{} (wird Unterposition)", position.name),
-        });
-    }
+    choices.extend(free_positions(group, positions));
     let mut names: BTreeSet<String> = news.clone();
     if let Some(name) = row.target.strip_prefix("neu:") {
         names.insert(name.to_owned());
@@ -281,35 +388,98 @@ async fn page_for(
         .find(|p| p.id == split.position_id)
         .cloned()
         .ok_or(AppError::NotFound)?;
-    let inputs = inputs.unwrap_or_else(|| Inputs::from_split(&split));
+    let children: Vec<&PositionRow> = positions
+        .iter()
+        .filter(|p| p.parent_id == Some(group.id))
+        .collect();
+    let inputs = inputs.unwrap_or_else(|| Inputs::from_split(&split, &children));
+    let content = &split.content;
+
     // Neue Unterpositionen, die eine Zeile vorschlägt, in jeder Zeile wählbar
-    let news: BTreeSet<String> = inputs
+    let news: BTreeSet<String> = content
         .rows
         .iter()
         .filter_map(|row| row.target.strip_prefix("neu:"))
         .map(str::to_owned)
         .collect();
-    let mut rows: Vec<DraftShare> = inputs.rows;
-    rows.extend((0..EXTRA_ROWS).map(|_| DraftShare::default()));
-    let sum: i64 = rows
+    let mapping = content
+        .rows
         .iter()
-        .filter_map(|row| formula::evaluate(&row.amount).ok().flatten())
-        .sum();
-    let total = formula::evaluate(&inputs.total).ok().flatten();
-    let (check, difference) = match total {
+        .enumerate()
+        .map(|(index, row)| MappingRow {
+            index,
+            label: row.label.clone(),
+            amount: euro(row.amounts.iter().sum()),
+            target: row.target.clone(),
+            choices: choices(&group, &positions, row, &news),
+        })
+        .collect();
+    let left_out: Vec<&Component> = content
+        .rows
+        .iter()
+        .filter(|row| row.target.is_empty())
+        .collect();
+
+    let mut sum = 0;
+    let columns: Vec<ColumnView> = inputs
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let total = cents(&column.total);
+            let parts: i64 = column.amounts.iter().map(|(_, text)| cents(text)).sum();
+            sum += if total == 0 { parts } else { total };
+            ColumnView {
+                index,
+                due: column.due.clone(),
+                total: column.total.clone(),
+                rest: match total - parts {
+                    0 => String::new(),
+                    _ if total == 0 => String::new(),
+                    rest => euro(rest),
+                },
+            }
+        })
+        .collect();
+    let rows = children
+        .iter()
+        .map(|child| ShareView {
+            position_id: child.id,
+            name: child.name.clone(),
+            cells: inputs
+                .columns
+                .iter()
+                .map(|column| column.amount(child.id).to_owned())
+                .collect(),
+            sum: euro(
+                inputs
+                    .columns
+                    .iter()
+                    .map(|column| cents(column.amount(child.id)))
+                    .sum(),
+            ),
+        })
+        .collect();
+    let (check, difference) = match formula::evaluate(&inputs.total).ok().flatten() {
         Some(total) if total == sum => ("ok", String::new()),
         Some(total) => ("late", euro(sum - total)),
         None => ("", String::new()),
     };
-    let views: Vec<RowView> = rows
+
+    let costs = model::costs(db, property_id).await?;
+    let splits = model::splits(db, property_id).await?;
+    let known = model::known_splits(db, property_id, &splits).await?;
+    let costs = costs
         .iter()
-        .enumerate()
-        .map(|(index, row)| RowView {
-            index,
-            label: row.label.clone(),
-            amount: row.amount.clone(),
-            target: row.target.clone(),
-            choices: choices(&group, &positions, row, &news),
+        .filter(|cost| cost.position_id == group.id)
+        .filter_map(|cost| {
+            let found = split::find(&cost.calc(), &known).filter(|k| k.notice_id == Some(id))?;
+            Some(CostView {
+                id: cost.id,
+                service: format!("{} – {}", cost.from, cost.to),
+                amount: euro(cost.amount),
+                text: shares::describe(cost, found, &costs, &splits),
+            })
         })
         .collect();
     render(&Page {
@@ -318,16 +488,29 @@ async fn page_for(
         errors,
         property,
         id,
-        draft: split.draft.is_some(),
+        confirmed: split.confirmed,
+        name: split.name().to_owned(),
         title: inputs.title,
         from: inputs.from,
         to: inputs.to,
         total: inputs.total,
-        count: views.len(),
-        rows: views,
+        pending: content
+            .rows
+            .iter()
+            .any(|row| is_pending(row, &group, &positions)),
+        mapping,
+        free: free_positions(&group, &positions),
+        left_over: columns.iter().any(|c| !c.rest.is_empty()),
+        columns,
+        rows,
+        left_out: left_out
+            .iter()
+            .map(|row| format!("{} {}", row.label, euro(row.amounts.iter().sum())))
+            .collect(),
         sum: euro(sum),
         check,
         difference,
+        costs,
         file: !split.file.is_empty(),
         file_name: split.file_name,
         preview: !split.preview.is_empty(),
@@ -346,7 +529,7 @@ pub async fn page(
     let mut notice = query.hinweis;
     if notice.is_empty() {
         let (_, split) = model::split(&**db, id).await?;
-        if split.draft.is_some() && !split.scanning {
+        if !split.confirmed && !split.scanning {
             notice = split.scan_note;
         }
     }
@@ -373,7 +556,7 @@ async fn group_for_upload(
     Ok(Ok(position))
 }
 
-/// Bescheid ohne Datei, Komponenten von Hand
+/// Bescheid ohne Datei, Beträge von Hand
 pub async fn create(State(state): State<Shared>, Path(position_id): Path<i32>) -> PageResult {
     let db = state.db().await?;
     let back = format!("{BASE}/positionen/{position_id}");
@@ -384,8 +567,8 @@ pub async fn create(State(state): State<Shared>, Path(position_id): Path<i32>) -
     let today = model::today(&**db).await?;
     let id: i32 = db
         .query_one(
-            "INSERT INTO operating_costs.splits (position_id, title, valid_from, draft)
-             VALUES ($1, $2, $3::text::date, '[]') RETURNING id",
+            "INSERT INTO operating_costs.splits (position_id, title, valid_from, reading)
+             VALUES ($1, $2, $3::text::date, '{\"columns\": [{}]}') RETURNING id",
             &[
                 &group.id,
                 &format!("Bescheid {}", today.year),
@@ -396,7 +579,7 @@ pub async fn create(State(state): State<Shared>, Path(position_id): Path<i32>) -
         .get(0);
     Ok(redirect_with(
         &format!("{BASE}/bescheide/{id}"),
-        "Bitte die Komponenten des Bescheids eintragen.",
+        "Bitte die Beträge laut Bescheid eintragen.",
     ))
 }
 
@@ -438,8 +621,8 @@ pub async fn upload(
     let id: i32 = db
         .query_one(
             "INSERT INTO operating_costs.splits
-                 (position_id, title, valid_from, file_name, draft)
-             VALUES ($1, $2, $3::text::date, $4, '[]') RETURNING id",
+                 (position_id, title, valid_from, file_name, reading)
+             VALUES ($1, $2, $3::text::date, $4, '{\"columns\": [{}]}') RETURNING id",
             &[
                 &group.id,
                 &title,
@@ -492,7 +675,7 @@ async fn start(state: &Shared, id: i32) -> Result<(), AppError> {
                 if let AppError::Internal(error) = error {
                     eprintln!("Bescheid {id} nicht gelesen: {error:#}");
                 }
-                "Der Bescheid ließ sich nicht lesen. Bitte die Komponenten eintragen.".to_owned()
+                "Der Bescheid ließ sich nicht lesen. Bitte die Beträge eintragen.".to_owned()
             }
         };
         if let Ok(db) = state.db().await
@@ -593,7 +776,7 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
         Ok(scanned) => scanned,
         Err(message) => {
             return Ok(format!(
-                "Kein Text erkannt: {message} Bitte die Komponenten eintragen."
+                "Kein Text erkannt: {message} Bitte die Beträge eintragen."
             ));
         }
     };
@@ -614,14 +797,14 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
         .iter()
         .find(|p| p.id == split.position_id)
         .ok_or(AppError::NotFound)?;
-    let draft = propose(&reading, group, &positions, &splits);
+    let content = propose(&reading, group, &positions, &splits);
     db.execute(
         "UPDATE operating_costs.splits SET
              title = CASE WHEN $2 = '' THEN title ELSE $2 END,
              valid_from = coalesce($3::text::date, valid_from),
              valid_to = coalesce($4::text::date, valid_to),
              total = coalesce(round($5::bigint / 100.0, 2), total),
-             recognized = $6, preview = $7, draft = $8
+             recognized = $6, preview = $7, reading = $8, confirmed = false
          WHERE id = $1",
         &[
             &id,
@@ -631,7 +814,7 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
             &reading.total,
             &scanned.rows.join("\n"),
             &preview,
-            &serde_json::to_value(&draft)?,
+            &serde_json::to_value(&content)?,
         ],
     )
     .await?;
@@ -640,7 +823,7 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
     } else {
         "Texterkennung"
     };
-    Ok(match (draft.len(), reading.total) {
+    Ok(match (content.rows.len(), reading.total) {
         (0, _) => format!(
             "{source}: keine Komponenten gefunden. Bitte die Beträge laut Bescheid eintragen."
         ),
@@ -668,10 +851,22 @@ struct Valid {
     from: Date,
     to: Option<Date>,
     total: Option<i64>,
-    shares: Vec<(String, i64, String)>,
+    columns: Vec<ValidColumn>,
 }
 
-fn validate(inputs: &Inputs) -> Result<Valid, Vec<String>> {
+struct ValidColumn {
+    /// Nummer im Formular
+    index: usize,
+    due: Option<Date>,
+    total: i64,
+    amounts: Vec<(i32, i64)>,
+}
+
+fn validate(
+    inputs: &Inputs,
+    children: &[&PositionRow],
+    left_out: impl Fn(usize) -> i64,
+) -> Result<Valid, Vec<String>> {
     let mut errors = Vec::new();
     let from = parse_date(&inputs.from, "Gilt ab")
         .map_err(|e| errors.push(e))
@@ -685,30 +880,67 @@ fn validate(inputs: &Inputs) -> Result<Valid, Vec<String>> {
     {
         errors.push("„Bis“ liegt vor „Gilt ab“.".into());
     }
-    let total = formula::evaluate(&inputs.total).unwrap_or_else(|e| {
-        errors.push(format!("Gesamtbetrag: {e}"));
-        None
-    });
-    let mut shares = Vec::new();
-    for (index, row) in inputs.rows.iter().enumerate() {
-        let place = if row.label.is_empty() {
-            format!("Zeile {}", index + 1)
-        } else {
-            row.label.clone()
-        };
-        match formula::evaluate(&row.amount) {
-            Ok(Some(amount)) if amount >= 0 => {
-                shares.push((row.label.clone(), amount, row.target.clone()));
+    let mut amount = |text: &str, place: &str| match formula::evaluate(text) {
+        Ok(Some(amount)) if amount < 0 => {
+            errors.push(format!("{place}: Der Betrag darf nicht negativ sein."));
+            None
+        }
+        Ok(amount) => amount,
+        Err(message) => {
+            errors.push(format!("{place}: {message}"));
+            None
+        }
+    };
+    let total = amount(&inputs.total, "Gesamtbetrag");
+    let mut columns = Vec::new();
+    let mut more = Vec::new();
+    let several = inputs.columns.len() > 1;
+    for (index, column) in inputs.columns.iter().enumerate() {
+        if column.is_empty() {
+            continue;
+        }
+        let place = |what: &str| {
+            if several {
+                format!("Rate {}, {what}", index + 1)
+            } else {
+                what.to_owned()
             }
-            Ok(Some(_)) => errors.push(format!("{place}: Der Betrag darf nicht negativ sein.")),
-            Ok(None) => errors.push(format!(
-                "{place}: Der Betrag fehlt. Zum Entfernen bitte auch die Bezeichnung leeren."
-            )),
-            Err(message) => errors.push(format!("{place}: {message}")),
+        };
+        let amounts: Vec<(i32, i64)> = children
+            .iter()
+            .filter_map(|child| {
+                amount(column.amount(child.id), &place(&child.name)).map(|a| (child.id, a))
+            })
+            .collect();
+        let parts: i64 = amounts.iter().map(|(_, amount)| amount).sum();
+        let sum = amount(&column.total, &place("Summe")).unwrap_or_else(|| parts + left_out(index));
+        let due = optional_date(&column.due, &place("fällig")).unwrap_or_else(|e| {
+            more.push(e);
+            None
+        });
+        if parts > sum {
+            more.push(place(&format!(
+                "Unterpositionen: Zusammen {}, das ist mehr als die Summe {}.",
+                euro(parts),
+                euro(sum)
+            )));
+        }
+        if sum > 0 {
+            columns.push(ValidColumn {
+                index,
+                due,
+                total: sum,
+                amounts,
+            });
         }
     }
-    if shares.iter().all(|(_, amount, _)| *amount == 0) {
-        errors.push("Bitte mindestens eine Komponente mit Betrag eintragen.".into());
+    errors.extend(more);
+    if errors.is_empty()
+        && columns
+            .iter()
+            .all(|c| c.amounts.iter().all(|(_, amount)| *amount == 0))
+    {
+        errors.push("Bitte mindestens einen Betrag eintragen.".into());
     }
     match (errors.is_empty(), from) {
         (true, Some(from)) => Ok(Valid {
@@ -716,7 +948,7 @@ fn validate(inputs: &Inputs) -> Result<Valid, Vec<String>> {
             from,
             to,
             total,
-            shares,
+            columns,
         }),
         _ => Err(errors),
     }
@@ -729,130 +961,85 @@ pub async fn save(
 ) -> PageResult {
     let mut db = state.db().await?;
     let (property_id, split) = model::split(&**db, id).await?;
-    let inputs = Inputs::from_fields(&fields);
-    if field(&fields, "aktion") == "pruefen" {
-        return page_for(
-            &**db,
-            id,
-            Some(inputs),
-            "Neu gerechnet, noch nicht gespeichert.".into(),
-            Vec::new(),
-        )
-        .await;
+    let positions = model::positions(&**db, property_id).await?;
+    let children: Vec<&PositionRow> = positions
+        .iter()
+        .filter(|p| p.parent_id == Some(split.position_id))
+        .collect();
+    let mut inputs = Inputs::from_fields(&fields, &children);
+    match field(&fields, "aktion") {
+        "pruefen" => {
+            let notice = "Neu gerechnet, noch nicht gespeichert.".to_owned();
+            return page_for(&**db, id, Some(inputs), notice, Vec::new()).await;
+        }
+        "rate" => {
+            if inputs.columns.len() < MAX_COLUMNS {
+                inputs.columns.push(InputColumn::default());
+            }
+            let notice = "Rate hinzugefügt, noch nicht gespeichert.".to_owned();
+            return page_for(&**db, id, Some(inputs), notice, Vec::new()).await;
+        }
+        _ => {}
     }
-    let valid = match validate(&inputs) {
+    let ignored: Vec<&Component> = split
+        .content
+        .rows
+        .iter()
+        .filter(|row| row.target.is_empty())
+        .collect();
+    let left_out = |column: usize| ignored.iter().map(|row| row.amount(column)).sum();
+    let valid = match validate(&inputs, &children, left_out) {
         Ok(valid) => valid,
         Err(errors) => return page_for(&**db, id, Some(inputs), String::new(), errors).await,
     };
-    let tx = db.transaction().await?;
-    let mut positions = model::positions(&*tx, property_id).await?;
-    let Some(group) = positions
-        .iter()
-        .find(|p| p.id == split.position_id)
-        .cloned()
-    else {
-        return Err(AppError::NotFound);
+    let mut content = Content {
+        columns: valid
+            .columns
+            .iter()
+            .map(|column| Installment {
+                due: column.due.map(Date::iso),
+                total: column.total,
+            })
+            .collect(),
+        rows: Vec::new(),
     };
-    let mut errors = Vec::new();
-    if group.parent_id.is_some() {
-        errors.push(format!(
-            "{} ist selbst Unterposition und kann nicht aufgeteilt werden.",
-            group.name
-        ));
-    }
-    let mut created = Vec::new();
-    let mut joined = Vec::new();
-    let mut shares: Vec<(String, i64, Option<i32>)> = Vec::new();
-    for (label, amount, target) in &valid.shares {
-        let position_id = if target.is_empty() {
-            None
-        } else if let Some(name) = target.strip_prefix("neu:") {
-            let name = name.trim();
-            match positions.iter().find(|p| p.name == name) {
-                Some(existing) => Some(existing.id),
-                None => {
-                    let topic = bescheid::topic_of(name);
-                    // hinter die vorhandenen Unterpositionen, in der Reihenfolge des Bescheids
-                    let sort = positions
+    for child in &children {
+        let labels: Vec<&str> = split
+            .content
+            .rows
+            .iter()
+            .filter(|row| row.position_id() == Some(child.id))
+            .map(|row| row.label.as_str())
+            .collect();
+        content.rows.push(Component {
+            label: if labels.is_empty() {
+                child.name.clone()
+            } else {
+                labels.join(JOIN)
+            },
+            amounts: valid
+                .columns
+                .iter()
+                .map(|column| {
+                    column
+                        .amounts
                         .iter()
-                        .filter(|p| p.parent_id == Some(group.id))
-                        .map(|p| p.sort)
-                        .fold(group.sort, i32::max)
-                        + 1;
-                    let id: i32 = tx
-                        .query_one(
-                            "INSERT INTO operating_costs.positions
-                                 (property_id, name, key, cost_type, sort, billing, parent_id)
-                             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
-                            &[
-                                &property_id,
-                                &name,
-                                &Key::Area.code(),
-                                &topic.map(|t| t.cost_type),
-                                &sort,
-                                &group.billing.code(),
-                                &group.id,
-                            ],
-                        )
-                        .await?
-                        .get(0);
-                    positions.push(PositionRow {
-                        id,
-                        name: name.to_owned(),
-                        key: Key::Area,
-                        meter_kind: String::new(),
-                        meter_unit: "m³".into(),
-                        cost_type: topic.map(|t| t.cost_type),
-                        category_ids: Vec::new(),
-                        sort,
-                        note: String::new(),
-                        billing: group.billing,
-                        parent_id: Some(group.id),
-                    });
-                    created.push(name.to_owned());
-                    Some(id)
-                }
-            }
-        } else {
-            target.strip_prefix('p').and_then(|id| id.parse().ok())
-        };
-        if let Some(position_id) = position_id {
-            let Some(position) = positions.iter().find(|p| p.id == position_id).cloned() else {
-                errors.push(format!("{label}: Die Kostenposition gibt es nicht mehr."));
-                continue;
-            };
-            if !can_join(&positions, &group, &position) {
-                errors.push(format!(
-                    "{label}: {} kann nicht Unterposition von {} sein: sie ist es schon bei \
-                     einer anderen Position, hat selbst Unterpositionen oder ist die \
-                     Sammelposition.",
-                    position.name, group.name
-                ));
-                continue;
-            }
-            if position.parent_id.is_none() {
-                tx.execute(
-                    "UPDATE operating_costs.positions SET parent_id = $2 WHERE id = $1",
-                    &[&position.id, &group.id],
-                )
-                .await?;
-                if let Some(p) = positions.iter_mut().find(|p| p.id == position.id) {
-                    p.parent_id = Some(group.id);
-                }
-                if !created.contains(&position.name) {
-                    joined.push(position.name.clone());
-                }
-            }
-        }
-        shares.push((label.clone(), *amount, position_id));
+                        .find(|(id, _)| *id == child.id)
+                        .map_or(0, |(_, amount)| *amount)
+                })
+                .collect(),
+            target: format!("p{}", child.id),
+        });
     }
-    if !errors.is_empty() {
-        drop(tx);
-        return page_for(&**db, id, Some(inputs), String::new(), errors).await;
-    }
+    content.rows.extend(ignored.iter().map(|row| Component {
+        amounts: valid.columns.iter().map(|c| row.amount(c.index)).collect(),
+        ..(*row).clone()
+    }));
+    let tx = db.transaction().await?;
     tx.execute(
         "UPDATE operating_costs.splits SET title = $2, valid_from = $3::text::date,
-             valid_to = $4::text::date, total = round($5::bigint / 100.0, 2), draft = NULL
+             valid_to = $4::text::date, total = round($5::bigint / 100.0, 2), reading = $6,
+             confirmed = true
          WHERE id = $1",
         &[
             &id,
@@ -860,41 +1047,190 @@ pub async fn save(
             &valid.from.iso(),
             &valid.to.map(Date::iso),
             &valid.total,
+            &serde_json::to_value(&content)?,
         ],
     )
     .await?;
-    tx.execute(
-        "DELETE FROM operating_costs.split_shares WHERE split_id = $1",
-        &[&id],
-    )
-    .await?;
-    for (sort, (label, amount, position_id)) in (0i16..).zip(&shares) {
-        tx.execute(
-            "INSERT INTO operating_costs.split_shares (split_id, sort, label, amount, position_id)
-             VALUES ($1, $2, $3, round($4::bigint / 100.0, 2), $5)",
-            &[&id, &sort, label, amount, position_id],
-        )
-        .await?;
-    }
+    let applied = shares::apply(&*tx, property_id, id).await?;
     tx.commit().await?;
-    let sum: i64 = shares.iter().map(|(_, amount, _)| amount).sum();
-    let mut notice = format!(
-        "Bescheid gespeichert: {} Komponenten, zusammen {}.",
-        shares.len(),
-        euro(sum)
-    );
-    if !created.is_empty() {
+    let mut notice = "Bescheid gespeichert.".to_owned();
+    if applied.matching > 0 {
         notice.push_str(&format!(
-            " Neue Unterpositionen: {} (nach Wohnfläche, bitte Schlüssel prüfen).",
-            created.join(", ")
+            " Belege über die Summe einer Rate: {}.",
+            applied.matching
         ));
     }
-    if !joined.is_empty() {
-        notice.push_str(&format!(" Jetzt Unterposition: {}.", joined.join(", ")));
+    if applied.proportional > 0 {
+        notice.push_str(&format!(
+            " Im Verhältnis der Beträge aufgeteilt: {}.",
+            applied.proportional
+        ));
     }
+    if applied.matching + applied.proportional == 0 {
+        notice.push_str(" Passende Belege gibt es noch nicht.");
+    }
+    Ok(redirect_with(&format!("{BASE}/bescheide/{id}"), &notice))
+}
+
+/// Legt eine Unterposition an oder ordnet eine vorhandene Position ein. `target` wie in
+/// [`Component`], leer für keine.
+async fn join(
+    db: &impl GenericClient,
+    property_id: i32,
+    group: &PositionRow,
+    positions: &mut Vec<PositionRow>,
+    target: &str,
+) -> Result<Result<Option<i32>, String>, AppError> {
+    let position_id = if target.is_empty() {
+        return Ok(Ok(None));
+    } else if let Some(name) = target.strip_prefix("neu:") {
+        let name = name.trim();
+        match positions.iter().find(|p| p.name == name) {
+            Some(existing) => existing.id,
+            None => {
+                let topic = bescheid::topic_of(name);
+                // hinter die vorhandenen Unterpositionen, in der Reihenfolge des Bescheids
+                let sort = positions
+                    .iter()
+                    .filter(|p| p.parent_id == Some(group.id))
+                    .map(|p| p.sort)
+                    .fold(group.sort, i32::max)
+                    + 1;
+                let id: i32 = db
+                    .query_one(
+                        "INSERT INTO operating_costs.positions
+                             (property_id, name, key, cost_type, sort, billing, parent_id)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+                        &[
+                            &property_id,
+                            &name,
+                            &Key::Area.code(),
+                            &topic.map(|t| t.cost_type),
+                            &sort,
+                            &group.billing.code(),
+                            &group.id,
+                        ],
+                    )
+                    .await?
+                    .get(0);
+                positions.push(PositionRow {
+                    id,
+                    name: name.to_owned(),
+                    key: Key::Area,
+                    meter_kind: String::new(),
+                    meter_unit: "m³".into(),
+                    cost_type: topic.map(|t| t.cost_type),
+                    category_ids: Vec::new(),
+                    sort,
+                    note: String::new(),
+                    billing: group.billing,
+                    parent_id: Some(group.id),
+                });
+                return Ok(Ok(Some(id)));
+            }
+        }
+    } else {
+        match target.strip_prefix('p').and_then(|id| id.parse().ok()) {
+            Some(id) => id,
+            None => return Ok(Err("Bitte eine Unterposition wählen.".into())),
+        }
+    };
+    let Some(position) = positions.iter().find(|p| p.id == position_id) else {
+        return Ok(Err("Die Kostenposition gibt es nicht mehr.".into()));
+    };
+    if !can_join(positions, group, position) {
+        return Ok(Err(format!(
+            "{} kann nicht Unterposition von {} sein: sie ist es schon bei einer anderen \
+             Position, hat selbst Unterpositionen oder ist die Sammelposition.",
+            position.name, group.name
+        )));
+    }
+    if position.parent_id.is_none() {
+        db.execute(
+            "UPDATE operating_costs.positions SET parent_id = $2 WHERE id = $1",
+            &[&position_id, &group.id],
+        )
+        .await?;
+        if let Some(p) = positions.iter_mut().find(|p| p.id == position_id) {
+            p.parent_id = Some(group.id);
+        }
+    }
+    Ok(Ok(Some(position_id)))
+}
+
+/// Ordnet den Komponenten Unterpositionen zu und legt neue an
+pub async fn map(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(fields): Form<Fields>,
+) -> PageResult {
+    let mut db = state.db().await?;
+    let (property_id, split) = model::split(&**db, id).await?;
+    let tx = db.transaction().await?;
+    let mut positions = model::positions(&*tx, property_id).await?;
+    let group = positions
+        .iter()
+        .find(|p| p.id == split.position_id)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    let before = positions.len();
+    let mut errors = Vec::new();
+    if group.parent_id.is_some() {
+        errors.push(format!(
+            "{} ist selbst Unterposition und kann nicht aufgeteilt werden.",
+            group.name
+        ));
+    }
+    let mut content = split.content.clone();
+    for (index, row) in content.rows.iter_mut().enumerate() {
+        let target = field(&fields, &format!("ziel_{index}"));
+        match join(&*tx, property_id, &group, &mut positions, target).await? {
+            Ok(position_id) => {
+                row.target = position_id.map(|id| format!("p{id}")).unwrap_or_default();
+            }
+            Err(message) => errors.push(format!("{}: {message}", row.label)),
+        }
+    }
+    // Eine Unterposition, die im Bescheid nicht erkannt ist
+    let name = field(&fields, "neu").trim();
+    let more = [
+        field(&fields, "weitere").to_owned(),
+        if name.is_empty() {
+            String::new()
+        } else {
+            format!("neu:{}", name.chars().take(100).collect::<String>())
+        },
+    ];
+    for target in &more {
+        if let Err(message) = join(&*tx, property_id, &group, &mut positions, target).await? {
+            errors.push(message);
+        }
+    }
+    if !errors.is_empty() {
+        drop(tx);
+        return page_for(&**db, id, None, String::new(), errors).await;
+    }
+    tx.execute(
+        "UPDATE operating_costs.splits SET reading = $2 WHERE id = $1",
+        &[&id, &serde_json::to_value(&content)?],
+    )
+    .await?;
+    tx.commit().await?;
+    let created: Vec<&str> = positions[before..]
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
     Ok(redirect_with(
-        &format!("{BASE}/positionen/{}", group.id),
-        &notice,
+        &format!("{BASE}/bescheide/{id}"),
+        &if created.is_empty() {
+            "Zuordnung gespeichert. Bitte die Beträge prüfen und speichern.".to_owned()
+        } else {
+            format!(
+                "Neue Unterpositionen: {}. Verteilt wird nach Wohnfläche, Schlüssel und \
+                 Kostenart bitte dort prüfen.",
+                created.join(", ")
+            )
+        },
     ))
 }
 
@@ -1023,18 +1359,22 @@ mod tests {
             position(6, "Straßenreinigung", Some(5)),
         ];
         let group = &positions[0];
-        let previous = ShareRow {
-            label: "S2 Straßenreinig. & Winterdienst".into(),
-            amount: 1_907,
-            position_id: None,
+        let earlier = |label: &str, target: &str| Component {
+            label: label.into(),
+            amounts: vec![1_907],
+            target: target.into(),
         };
-        let suggest = |label: &str| suggest(label, group, &positions, &[&previous]);
+        let first = earlier("S2 Straßenreinig. & Winterdienst", "");
+        let second = earlier("60-Liter-Behälter + Biotonne", "p4");
+        let suggest = |label: &str| suggest(label, group, &positions, &[&first, &second]);
         // Unterposition derselben Art
         assert_eq!(suggest("Grundsteuer B"), "p2");
         // Freie Position derselben Art wird Unterposition
         assert_eq!(suggest("Niederschlagswasser (qm)"), "p3");
         // Neue Unterposition mit dem Namen der Art
-        assert_eq!(suggest("60-Liter-Behälter"), "neu:Abfallgebühren");
+        assert_eq!(suggest("Restmüll"), "neu:Abfallgebühren");
+        // Wie im letzten Bescheid, dort zusammen mit anderen in einer Zeile
+        assert_eq!(suggest("Biotonne"), "p4");
         // Wie im letzten Bescheid, auch "nicht umlegen"
         assert_eq!(suggest("S2 Straßenreinig. & Winterdienst"), "");
         // Unbekannt: nicht umlegen

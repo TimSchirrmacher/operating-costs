@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% block title %}{{ title }}: Bescheid{% endblock %}
+{% block title %}{{ name }}{% endblock %}
 {% block content %}
 <div class="toolbar">
-  <h1>{% if title.is_empty() %}Bescheid{% else %}{{ title }}{% endif %} <small>{{ group.name }} · {{ property.name }}</small></h1>
+  <h1>{{ name }} <small>{{ group.name }} · {{ property.name }}</small></h1>
   <div class="actions">
     <a class="button secondary" href="/nebenkosten/positionen/{{ group.id }}">Zurück zu {{ group.name }}</a>
   </div>
 </div>
 {% include "errors.html" %}
 {% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
-{% if progress.is_none() && draft %}<div class="warnings"><div>Vorschlag, noch nicht gespeichert: Bitte die Beträge mit dem Bescheid vergleichen, Unterpositionen wählen und speichern. Erst dann teilt der Bescheid die Belege von {{ group.name }} auf.</div></div>{% endif %}
+{% if progress.is_none() && !confirmed && !pending %}<div class="warnings"><div>Vorschlag, noch nicht gespeichert: Bitte die Beträge mit dem Bescheid vergleichen und speichern. Erst dann teilt er die Belege von {{ group.name }} auf.</div></div>{% endif %}
 
 {% match progress %}{% when Some with (p) %}{{ p|safe }}{% when None %}
-<div class="split scan-split">
+<div class="split scan-split{% if columns.len() > 2 %} many{% endif %}">
 <div class="panel scan-view">
   {% if preview %}
   <a href="/nebenkosten/bescheide/{{ id }}/datei" target="_blank" rel="noopener"><img src="/nebenkosten/bescheide/{{ id }}/vorschau" alt="Bescheid"></a>
@@ -25,55 +25,99 @@
 </div>
 
 <div>
+{% if pending %}
+<div class="panel stack">
+  <h2>Unterpositionen zuordnen</h2>
+  <p class="hint">Einige Komponenten haben noch keine Unterposition. Danach erscheinen hier die Beträge zum Prüfen.</p>
+  {% include "split_mapping.html" %}
+</div>
+{% else %}
 <form class="panel stack scan-form" method="post" action="/nebenkosten/bescheide/{{ id }}">
   <div class="fields">
     <label class="wide">Titel <input name="titel" value="{{ title }}" maxlength="200" placeholder="z. B. Grundbesitzabgaben 2025"></label>
-    <label><span>Gilt ab<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Ab diesem Tag teilt der Bescheid die Belege von {{ group.name }} auf, bis zum Beginn des nächsten Bescheids dieser Position. Vor dem ersten Bescheid gilt der erste. Ein Beleg über den Beginn hinaus wird nach Tagen auf beide Bescheide verteilt.</span></span></span>
+    <label><span>Gilt ab<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Belege über die Summe einer Rate übernehmen deren Beträge. Andere Belege aus der Zeit von „Gilt ab“ bis „Bis“ (ohne Angabe bis zum nächsten Bescheid) werden im Verhältnis der Beträge aufgeteilt, wenn sie noch keine Aufteilung haben.</span></span></span>
       <input name="von" value="{{ from|de }}" required data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
-    <label>Bis <small>laut Bescheid</small><input name="bis" value="{{ to|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
-    <label><span>Gesamtbetrag laut Bescheid<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Nur zur Kontrolle der Komponenten: Ihre Summe sollte ihm entsprechen.</span></span></span>
+    <label>Bis <input name="bis" value="{{ to|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
+    <label><span>Gesamtbetrag<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Laut Bescheid, nur zur Kontrolle: Die Summen der Raten sollten ihn ergeben.</span></span></span>
       <input name="gesamt" value="{{ total }}" class="amount" inputmode="decimal"></label>
   </div>
-  <input type="hidden" name="zeilen" value="{{ count }}">
+  <input type="hidden" name="raten" value="{{ columns.len() }}">
+  {% if rows.is_empty() %}
+  <p class="hint">{{ group.name }} hat noch keine Unterpositionen. Bitte unten unter „Zuordnung der Komponenten“ anlegen.</p>
+  {% else %}
   <div class="table-wrap">
-  <table>
+  <table class="shares">
     <thead><tr>
-      <th>Komponente laut Bescheid<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Eine Zeile entfernen: Bezeichnung und Betrag leeren. Für fehlende die leeren Zeilen unten nutzen; mit „Prüfen“ kommen weitere dazu.</span></span></th>
-      <th class="num">Betrag</th>
-      <th>Unterposition<span class="help end" tabindex="0">?<span class="help-text" role="tooltip">Verteilt wird im Verhältnis der Beträge, jede Unterposition mit ihrem eigenen Schlüssel. Mehrere Komponenten können zur selben gehören, etwa Rest- und Biomüll. „Neu“ legt sie nach Wohnfläche an; Schlüssel und Kostenart danach bei der Position prüfen. Ohne Unterposition wird der Anteil nicht umgelegt, etwa Mahngebühren.</span></span></th>
+      <th>Fällig am<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Eine Spalte je Rate. Nennt der Bescheid nur Jahresbeträge, genügt eine Spalte ohne Datum. Eine leere Spalte entfällt beim Speichern.</span></span></th>
+      {% for c in columns %}<th><input name="faellig_{{ c.index }}" value="{{ c.due|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off" aria-label="Rate {{ c.index + 1 }} fällig am"></th>{% endfor %}
+      {% if columns.len() > 1 %}<th class="num">Zusammen</th>{% endif %}
     </tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
-        <td><input name="bez_{{ r.index }}" value="{{ r.label }}" maxlength="200" aria-label="Komponente"></td>
-        <td class="amount-cell"><input name="betrag_{{ r.index }}" value="{{ r.amount }}" class="amount" inputmode="decimal" aria-label="Betrag"></td>
-        <td><select name="ziel_{{ r.index }}" aria-label="Unterposition">{% for c in r.choices %}<option value="{{ c.value }}"{% if c.value == r.target %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select></td>
+        <td>{{ r.name }}</td>
+        {% for cell in r.cells %}<td class="amount-cell"><input name="betrag_{{ r.position_id }}_{{ loop.index0 }}" value="{{ cell }}" class="amount" inputmode="decimal" aria-label="{{ r.name }}, Rate {{ loop.index }}"></td>{% endfor %}
+        {% if columns.len() > 1 %}<td class="num">{{ r.sum }}</td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>
-    <tfoot><tr>
-      <td>Summe</td>
-      <td class="num">{{ sum }}</td>
-      <td>{% if check == "ok" %}<span class="chip ok">gleich Gesamtbetrag</span>{% else if check == "late" %}<span class="chip late">weicht um {{ difference }} ab</span>{% endif %}</td>
-    </tr></tfoot>
+    <tfoot>
+      <tr>
+        <td>Summe der Rate</td>
+        {% for c in columns %}<td class="amount-cell"><input name="summe_{{ c.index }}" value="{{ c.total }}" class="amount" inputmode="decimal" aria-label="Summe der Rate {{ c.index + 1 }}"></td>{% endfor %}
+        {% if columns.len() > 1 %}<td class="num">{{ sum }}</td>{% endif %}
+      </tr>
+      {% if left_over %}
+      <tr>
+        <td>nicht umgelegt<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Was den Unterpositionen zur Summe der Rate fehlt.</span></span></td>
+        {% for c in columns %}<td class="num">{{ c.rest }}</td>{% endfor %}
+        {% if columns.len() > 1 %}<td></td>{% endif %}
+      </tr>
+      {% endif %}
+    </tfoot>
   </table>
   </div>
+  {% if !left_out.is_empty() %}<p class="small muted">Nicht umgelegt: {{ left_out|join(", ") }}</p>{% endif %}
+  <div>{% if check == "ok" %}<span class="chip ok">Summe gleich Gesamtbetrag</span>{% else if check == "late" %}<span class="chip late">Summe weicht um {{ difference }} vom Gesamtbetrag ab</span>{% endif %}</div>
   <div class="actions">
     <button type="submit">Speichern</button>
     <button type="submit" class="secondary" name="aktion" value="pruefen">Prüfen</button>
-    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">Rechnet die Summe mit den geänderten Beträgen neu, ohne zu speichern.</span></span>
+    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">Rechnet die Summen mit den geänderten Beträgen neu, ohne zu speichern.</span></span>
+    <button type="submit" class="link" name="aktion" value="rate">Rate hinzufügen</button>
   </div>
+  {% endif %}
 </form>
+
+{% if !costs.is_empty() %}
+<div class="panel">
+  <h2>Belege nach diesem Bescheid</h2>
+  <div class="table-wrap">
+  <table>
+    <tbody>
+    {% for c in costs %}
+      <tr><td class="nowrap"><a href="/nebenkosten/kosten/{{ c.id }}">{{ c.service }}</a></td><td class="num">{{ c.amount }}</td><td class="small">{{ c.text }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
+<details class="panel"{% if rows.is_empty() %} open{% endif %}>
+  <summary>Zuordnung der Komponenten</summary>
+  {% include "split_mapping.html" %}
+</details>
+{% endif %}
 
 <div class="panel stack">
   {% if file %}
   <form class="actions" method="post" action="/nebenkosten/bescheide/{{ id }}/erkennen">
     <button type="submit" class="secondary">Erneut erkennen</button>
-    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">Liest die Datei noch einmal und ersetzt die Zeilen oben durch einen neuen Vorschlag. Gespeichert wird erst mit „Speichern“.</span></span>
+    <span class="help" tabindex="0">?<span class="help-text" role="tooltip">Liest die Datei noch einmal und ersetzt die Beträge oben durch einen neuen Vorschlag. Er gilt erst nach „Speichern“.</span></span>
   </form>
   {% endif %}
   <form class="actions" method="post" action="/nebenkosten/bescheide/{{ id }}/loeschen">
-    <label class="check"><input type="checkbox" name="bestaetigt" value="ja"> Bescheid löschen</label>
+    <label class="check"><input type="checkbox" name="bestaetigt" value="ja"> Bescheid löschen{% if !costs.is_empty() %} <small>Belege, die nur seine Raten nutzen, sind dann nicht mehr aufgeteilt.</small>{% endif %}</label>
     <button type="submit" class="danger">Löschen</button>
   </form>
 </div>

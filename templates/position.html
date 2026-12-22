@@ -11,7 +11,7 @@
 {% include "errors.html" %}
 {% if !notice.is_empty() %}<div class="notice">{{ notice }}</div>{% endif %}
 <form class="panel stack" method="post" action="/nebenkosten/positionen/{{ id }}">
-  {% if !children.is_empty() %}<p class="hint">Sammelposition: Ihre Belege werden laut Bescheid auf die Unterpositionen aufgeteilt. Umlageschlüssel und Kostenart gelten hier nicht, sondern bei den Unterpositionen.</p>{% endif %}
+  {% if !children.is_empty() %}<p class="hint">Sammelposition: Jeder ihrer Belege wird auf die Unterpositionen aufgeteilt. Umlageschlüssel und Kostenart gelten hier nicht, sondern bei den Unterpositionen.</p>{% endif %}
   {% include "position_fields.html" %}
   <div class="linked">
     <span class="small muted">Kategorien für Belegvorschläge</span>
@@ -24,23 +24,39 @@
 
 {% if parent.is_none() %}
 <div class="panel stack">
-  <h2>Aufteilung laut Bescheid<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Für Rechnungen mit mehreren Kostenarten, etwa Grundbesitzabgaben mit Grundsteuer, Abfall, Straßenreinigung und Niederschlagswasser.</span><span>Den Bescheid als PDF oder Foto hochladen: Die Beträge werden gelesen und lassen sich vor dem Speichern korrigieren, jede Komponente geht an eine Unterposition. Die Belege dieser Position werden dann im Verhältnis der Beträge aufgeteilt; im Schreiben stehen die Unterpositionen eingerückt unter dieser.</span><span>Ein Bescheid gilt bis zum nächsten, Raten vor dem neuen Bescheid teilen sich also nach dem alten.</span></span></span></h2>
+  <h2>Aufteilung<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Für Rechnungen mit mehreren Kostenarten, etwa Grundbesitzabgaben mit Grundsteuer, Abfall, Straßenreinigung und Niederschlagswasser. Im Schreiben stehen die Unterpositionen eingerückt unter dieser.</span><span>Den Bescheid als PDF oder Foto hochladen: Die Beträge werden gelesen und lassen sich vor dem Speichern korrigieren. Er teilt dann jeden Beleg über die Summe einer seiner Raten auf.</span><span>Jeder Beleg lässt sich auch einzeln aufteilen. Belege über dieselbe Summe übernehmen die Aufteilung.</span></span></span></h2>
   {% if !children.is_empty() %}
   <div class="linked">
     <span class="small muted">Unterpositionen</span>
     {% for c in children %}<a class="chip" href="/nebenkosten/positionen/{{ c.id }}">{{ c.name }}</a> {% endfor %}
   </div>
   {% endif %}
+  {% if !shared.is_empty() %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Beleg</th><th class="num">Betrag</th><th>Aufteilung</th></tr></thead>
+    <tbody>
+    {% for c in shared %}
+      <tr>
+        <td class="nowrap"><a href="/nebenkosten/kosten/{{ c.id }}">{{ c.service }}</a></td>
+        <td class="num">{{ c.amount }}</td>
+        <td class="small">{% if c.source.is_empty() %}<span class="chip late">fehlt</span>{% else %}{{ c.source }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
   {% if !splits.is_empty() %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Bescheid</th><th>Gilt ab</th><th>Komponenten</th><th class="num">Summe</th></tr></thead>
+    <thead><tr><th>Bescheid</th><th>Gilt ab</th><th class="num">Raten</th><th class="num">Summe</th></tr></thead>
     <tbody>
     {% for s in splits %}
       <tr>
-        <td><a href="/nebenkosten/bescheide/{{ s.id }}">{{ s.title }}</a>{% if s.draft %} <span class="chip late">Entwurf</span>{% endif %}</td>
+        <td><a href="/nebenkosten/bescheide/{{ s.id }}">{{ s.title }}</a>{% if !s.confirmed %} <span class="chip late">Entwurf</span>{% endif %}</td>
         <td class="nowrap">{{ s.from }}</td>
-        <td class="small">{{ s.parts }}</td>
+        <td class="num">{{ s.columns }}</td>
         <td class="num">{{ s.sum }}</td>
       </tr>
     {% endfor %}

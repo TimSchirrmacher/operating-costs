@@ -1,34 +1,42 @@
-//! Sammelpositionen: Die Belege einer Position wie Grundbesitzabgaben werden laut Bescheid auf
-//! ihre Unterpositionen (Grundsteuer, Abfall, Straßenreinigung …) aufgeteilt, im Verhältnis
-//! der Beträge im Bescheid. Ohne Datenbank.
+//! Sammelpositionen: Jeder Beleg einer Position wie Grundbesitzabgaben ist in Beträge für ihre
+//! Unterpositionen (Grundsteuer, Abfall, Straßenreinigung …) aufgeteilt. Ohne Datenbank.
 //!
-//! - Ein Bescheid gilt ab seinem ersten Tag bis zum nächsten Bescheid derselben Position, vor
-//!   dem ersten Bescheid gilt der erste. Raten im neuen Jahr vor dem neuen Bescheid teilen sich
-//!   so nach dem alten.
-//! - Ein Beleg, dessen Leistungszeitraum über den Beginn eines Bescheids reicht, wird nach
-//!   Tagen auf die Bescheide verteilt.
-//! - Gerechnet wird in Millionstel Cent und kumuliert gerundet: Die Teile ergeben genau den
-//!   Beleg.
-//! - Komponenten ohne Unterposition werden nicht umgelegt.
+//! - Ein Beleg ohne eigene Aufteilung übernimmt die eines anderen Belegs derselben Position
+//!   oder einer Rate aus einem gespeicherten Bescheid, wenn die Summe genau gleich ist. Bei
+//!   mehreren gilt der zeitlich nächste, bei gleichem Abstand der frühere.
+//! - Beträge, die nur im Verhältnis eines Bescheids gerechnet sind, stehen hinter eingetragenen
+//!   und denen einer Rate zurück, auch beim eigenen Beleg.
+//! - Was zur Summe fehlt, wird nicht umgelegt.
+//! - Gerechnet wird in Millionstel Cent.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::{calc::Cost, date::Date};
+use crate::{
+    calc::{Cost, MICRO},
+    date::Date,
+};
 
-/// Ein Bescheid mit den Beträgen seiner Komponenten
+/// Bekannte Aufteilung einer Summe
 #[derive(Clone, Debug)]
-pub struct Bescheid {
-    pub id: i32,
+pub struct Known {
     /// Sammelposition
-    pub position_id: i32,
-    pub from: Date,
-    /// (Unterposition oder keine, Cent)
-    pub shares: Vec<(Option<i32>, i64)>,
+    pub group: i32,
+    /// Summe in Cent
+    pub amount: i64,
+    /// Beginn der Leistung oder Fälligkeit der Rate
+    pub date: Date,
+    /// Beleg, zu dem sie gehört; keiner: Rate eines Bescheids
+    pub cost_id: Option<i32>,
+    /// Bescheid, aus dem sie stammt
+    pub notice_id: Option<i32>,
+    /// (Unterposition, Millionstel Cent)
+    pub shares: Vec<(i32, i128)>,
 }
 
-impl Bescheid {
-    fn total(&self) -> i64 {
-        self.shares.iter().map(|(_, amount)| amount).sum()
+impl Known {
+    /// Nur im Verhältnis der Beträge eines Bescheids gerechnet
+    pub fn is_estimate(&self) -> bool {
+        self.cost_id.is_some() && self.notice_id.is_some()
     }
 }
 
@@ -37,10 +45,9 @@ impl Bescheid {
 pub struct Piece {
     /// Beleg der Sammelposition
     pub cost_id: i32,
-    pub bescheid_id: i32,
+    pub notice_id: Option<i32>,
     /// Unterposition; keine: wird nicht umgelegt
     pub position_id: Option<i32>,
-    /// Teil des Leistungszeitraums, für den der Bescheid gilt
     pub from: Date,
     pub to: Date,
     pub micro: i128,
@@ -55,7 +62,7 @@ pub struct Expansion {
     pub pieces: BTreeMap<i32, Piece>,
     /// Anteile ohne Unterposition
     pub unallocated: Vec<Piece>,
-    /// Belege von Sammelpositionen ohne Bescheid
+    /// Belege von Sammelpositionen ohne Aufteilung
     pub missing: Vec<Cost>,
 }
 
@@ -75,7 +82,7 @@ fn scale(value: i128, part: i128, whole: i128) -> i128 {
 
 /// Teilt `value` im Verhältnis der Gewichte, kumuliert gerundet: die Teile ergeben genau
 /// `value`
-fn distribute(value: i128, weights: &[i128]) -> Vec<i128> {
+pub fn distribute(value: i128, weights: &[i128]) -> Vec<i128> {
     let whole: i128 = weights.iter().sum();
     let mut cumulative = 0;
     let mut previous = 0;
@@ -91,80 +98,86 @@ fn distribute(value: i128, weights: &[i128]) -> Vec<i128> {
         .collect()
 }
 
-pub fn expand(costs: &[Cost], groups: &BTreeSet<i32>, bescheide: &[Bescheid]) -> Expansion {
+/// Millionstel Cent auf ganze Cent
+pub fn cents(micro: i128) -> i64 {
+    i64::try_from(scale(micro, 1, MICRO)).unwrap_or(0)
+}
+
+/// Aufteilung eines Belegs: seine eingetragene, solange sie zu seinem Betrag passt, sonst die
+/// nächste über dieselbe Summe, zuletzt eine nur im Verhältnis gerechnete
+pub fn find<'a>(cost: &Cost, known: &'a [Known]) -> Option<&'a Known> {
+    let amount = cents(cost.micro);
+    known
+        .iter()
+        .filter(|k| k.group == cost.position_id && k.amount == amount)
+        .min_by_key(|k| {
+            let inside = k.cost_id.is_none() && cost.from <= k.date && k.date <= cost.to;
+            let distance = if inside {
+                0
+            } else {
+                cost.from.days_until(k.date).abs()
+            };
+            (
+                k.is_estimate(),
+                k.cost_id != Some(cost.id),
+                distance,
+                k.date > cost.from,
+                k.cost_id.is_none(),
+            )
+        })
+}
+
+/// Ersetzt die Belege der Sammelpositionen durch die Anteile ihrer Unterpositionen.
+/// `parents`: Sammelposition je Unterposition
+pub fn expand(costs: &[Cost], parents: &BTreeMap<i32, i32>, known: &[Known]) -> Expansion {
     let mut expansion = Expansion::default();
-    let mut by_group: BTreeMap<i32, Vec<&Bescheid>> = BTreeMap::new();
-    for bescheid in bescheide.iter().filter(|b| b.total() > 0) {
-        by_group
-            .entry(bescheid.position_id)
-            .or_default()
-            .push(bescheid);
-    }
-    for list in by_group.values_mut() {
-        list.sort_by_key(|b| (b.from, b.id));
-    }
     let mut next_id = -1;
     for cost in costs {
-        if !groups.contains(&cost.position_id) {
+        if !parents.values().any(|group| *group == cost.position_id) {
             expansion.costs.push(cost.clone());
             continue;
         }
-        let Some(list) = by_group.get(&cost.position_id) else {
+        let Some(split) = find(cost, known) else {
             expansion.missing.push(cost.clone());
             continue;
         };
-        // Abschnitte des Leistungszeitraums je geltendem Bescheid
-        let mut segments: Vec<(Date, Date, &Bescheid)> = Vec::new();
-        let mut start = cost.from;
-        while start <= cost.to {
-            let current = list
-                .iter()
-                .rev()
-                .find(|b| b.from <= start)
-                .unwrap_or(&list[0]);
-            let next = list.iter().find(|b| b.from > start).map(|b| b.from);
-            let end = next.map_or(cost.to, |next| next.add_days(-1).min(cost.to));
-            segments.push((start, end, current));
-            start = end.add_days(1);
-        }
-        let days: Vec<i128> = segments
+        let mut shares: Vec<(i32, i128)> = split
+            .shares
             .iter()
-            .map(|(from, to, _)| i128::from(from.days_until(*to) + 1))
+            .filter(|(id, micro)| *micro != 0 && parents.get(id) == Some(&cost.position_id))
+            .copied()
             .collect();
-        for ((from, to, bescheid), micro) in segments.iter().zip(distribute(cost.micro, &days)) {
-            // Komponenten derselben Unterposition zusammen
-            let mut targets: Vec<(Option<i32>, i128)> = Vec::new();
-            for (position_id, amount) in &bescheid.shares {
-                match targets.iter_mut().find(|(p, _)| p == position_id) {
-                    Some((_, sum)) => *sum += i128::from(*amount),
-                    None => targets.push((*position_id, i128::from(*amount))),
-                }
-            }
-            let weights: Vec<i128> = targets.iter().map(|(_, amount)| *amount).collect();
-            for ((position_id, _), part) in targets.iter().zip(distribute(micro, &weights)) {
-                let piece = Piece {
-                    cost_id: cost.id,
-                    bescheid_id: bescheid.id,
-                    position_id: *position_id,
-                    from: *from,
-                    to: *to,
-                    micro: part,
-                };
-                match position_id {
-                    Some(position_id) => {
-                        expansion.costs.push(Cost {
-                            id: next_id,
-                            position_id: *position_id,
-                            micro: part,
-                            from: *from,
-                            to: *to,
-                        });
-                        expansion.pieces.insert(next_id, piece);
-                        next_id -= 1;
-                    }
-                    None => expansion.unallocated.push(piece),
-                }
-            }
+        let mut rest = cost.micro - shares.iter().map(|(_, micro)| micro).sum::<i128>();
+        // Bruchteile eines Cents aus einer Rechnung wie 1699,13*85/365 zum größten Anteil
+        if rest.abs() < MICRO
+            && let Some((_, largest)) = shares.iter_mut().max_by_key(|(_, micro)| micro.abs())
+        {
+            *largest += rest;
+            rest = 0;
+        }
+        let piece = |position_id, micro| Piece {
+            cost_id: cost.id,
+            notice_id: split.notice_id,
+            position_id,
+            from: cost.from,
+            to: cost.to,
+            micro,
+        };
+        for (position_id, micro) in shares {
+            expansion.costs.push(Cost {
+                id: next_id,
+                position_id,
+                micro,
+                from: cost.from,
+                to: cost.to,
+            });
+            expansion
+                .pieces
+                .insert(next_id, piece(Some(position_id), micro));
+            next_id -= 1;
+        }
+        if rest != 0 {
+            expansion.unallocated.push(piece(None, rest));
         }
     }
     expansion
@@ -173,7 +186,6 @@ pub fn expand(costs: &[Cost], groups: &BTreeSet<i32>, bescheide: &[Bescheid]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calc::MICRO;
 
     fn date(text: &str) -> Date {
         Date::parse(text).unwrap()
@@ -189,143 +201,125 @@ mod tests {
         }
     }
 
-    fn bescheid(id: i32, from: &str, shares: &[(Option<i32>, i64)]) -> Bescheid {
-        Bescheid {
-            id,
-            position_id: 1,
-            from: date(from),
-            shares: shares.to_vec(),
+    fn known(cost_id: Option<i32>, day: &str, amount: i64, shares: &[(i32, i64)]) -> Known {
+        Known {
+            group: 1,
+            amount,
+            date: date(day),
+            cost_id,
+            notice_id: None,
+            shares: shares
+                .iter()
+                .map(|(id, cents)| (*id, i128::from(*cents) * MICRO))
+                .collect(),
         }
     }
 
-    fn sums(expansion: &Expansion) -> BTreeMap<Option<i32>, i128> {
-        let mut sums = BTreeMap::new();
-        for piece in expansion
-            .pieces
-            .values()
-            .chain(expansion.unallocated.iter())
-        {
-            *sums.entry(piece.position_id).or_default() += piece.micro;
-        }
-        sums
+    fn parents() -> BTreeMap<i32, i32> {
+        BTreeMap::from([(10, 1), (11, 1), (20, 2)])
     }
 
     #[test]
-    fn splits_installments_by_the_notice() {
-        // Jahresbeträge 400 + 300 + 100 + 20; eine Quartalsrate ist ein Viertel davon
-        let notice = bescheid(
-            7,
-            "2025-01-01",
-            &[
-                (Some(10), 40_000),
-                (Some(11), 30_000),
-                (Some(12), 6_000),
-                (Some(12), 4_000),
-                (None, 2_000),
-            ],
-        );
+    fn splits_a_cost_and_keeps_the_rest() {
         let costs = [
             cost(1, 1, 20_500, "2025-01-01", "2025-03-31"),
             cost(2, 5, 9_999, "2025-01-01", "2025-12-31"),
         ];
-        let expansion = expand(&costs, &BTreeSet::from([1]), &[notice]);
-        // Fremde Position bleibt, die Rate wird zu drei Anteilen
-        assert_eq!(expansion.costs.len(), 4);
-        assert!(
-            expansion
-                .costs
-                .iter()
-                .any(|c| c.id == 2 && c.position_id == 5)
+        // 20 gehört zu einer anderen Sammelposition und zählt hier nicht
+        let own = known(
+            Some(1),
+            "2025-01-01",
+            20_500,
+            &[(10, 12_000), (11, 8_000), (20, 300)],
         );
-        let sums = sums(&expansion);
-        assert_eq!(sums[&Some(10)], 10_000 * MICRO);
-        assert_eq!(sums[&Some(11)], 7_500 * MICRO);
-        assert_eq!(sums[&Some(12)], 2_500 * MICRO);
-        assert_eq!(sums[&None], 500 * MICRO);
+        let expansion = expand(&costs, &parents(), &[own]);
+        assert_eq!(expansion.costs.len(), 3);
+        assert!(expansion.costs.iter().any(|c| c.id == 2));
+        assert_eq!(expansion.pieces[&-1].position_id, Some(10));
+        assert_eq!(expansion.pieces[&-1].micro, 12_000 * MICRO);
+        assert_eq!(expansion.pieces[&-2].micro, 8_000 * MICRO);
+        assert_eq!(expansion.unallocated.len(), 1);
+        assert_eq!(expansion.unallocated[0].micro, 500 * MICRO);
         assert!(expansion.missing.is_empty());
-        let piece = &expansion.pieces[&-1];
+    }
+
+    #[test]
+    fn takes_over_the_nearest_split_of_the_same_amount() {
+        let list = [
+            known(Some(1), "2025-01-01", 100, &[(10, 100)]),
+            known(Some(5), "2026-01-01", 100, &[(11, 100)]),
+            known(Some(6), "2025-07-01", 101, &[(10, 50), (11, 51)]),
+            known(None, "2027-02-15", 100, &[(10, 40), (11, 60)]),
+        ];
+        let of = |cost: &Cost| {
+            find(cost, &list).map(|k| k.shares[0].1 / MICRO * 1_000 + i128::from(k.shares[0].0))
+        };
+        // danach und davor, der nächste gilt
         assert_eq!(
-            (piece.cost_id, piece.bescheid_id, piece.position_id),
-            (1, 7, Some(10))
+            of(&cost(2, 1, 100, "2025-04-01", "2025-06-30")),
+            Some(100_010)
         );
         assert_eq!(
-            (piece.from, piece.to),
-            (date("2025-01-01"), date("2025-03-31"))
+            of(&cost(4, 1, 100, "2025-10-01", "2025-12-31")),
+            Some(100_011)
         );
+        assert_eq!(
+            of(&cost(0, 1, 100, "2024-10-01", "2024-12-31")),
+            Some(100_010)
+        );
+        // die eigene geht vor
+        assert_eq!(
+            of(&cost(5, 1, 100, "2025-01-01", "2025-03-31")),
+            Some(100_011)
+        );
+        // Rate eines Bescheids, die im Zeitraum fällig ist
+        assert_eq!(
+            of(&cost(9, 1, 100, "2027-01-01", "2027-03-31")),
+            Some(40_010)
+        );
+        // andere Summe oder andere Position
+        assert_eq!(of(&cost(3, 1, 102, "2025-07-01", "2025-09-30")), None);
+        assert_eq!(of(&cost(3, 2, 100, "2025-07-01", "2025-09-30")), None);
+        // Betrag geändert: die eigene Aufteilung passt nicht mehr
+        assert_eq!(
+            of(&cost(6, 1, 100, "2025-07-01", "2025-09-30")),
+            Some(100_010)
+        );
+    }
+
+    #[test]
+    fn prefers_entered_amounts_to_estimates() {
+        let mut estimate = known(Some(2), "2025-04-01", 100, &[(11, 100)]);
+        estimate.notice_id = Some(7);
+        let entered = known(Some(1), "2025-01-01", 100, &[(10, 100)]);
+        let second = cost(2, 1, 100, "2025-04-01", "2025-06-30");
+        let list = [estimate, entered];
+        assert_eq!(find(&second, &list).unwrap().cost_id, Some(1));
+        assert_eq!(find(&second, &list[..1]).unwrap().cost_id, Some(2));
+    }
+
+    #[test]
+    fn reports_costs_without_a_split() {
+        let expansion = expand(
+            &[cost(1, 1, 100, "2024-01-01", "2024-03-31")],
+            &parents(),
+            &[],
+        );
+        assert_eq!(expansion.missing.len(), 1);
+        assert!(expansion.costs.is_empty());
     }
 
     #[test]
     fn parts_add_up_exactly() {
-        let notice = bescheid(
-            1,
-            "2024-08-01",
-            &[(Some(10), 1), (Some(11), 1), (Some(12), 1)],
-        );
-        let expansion = expand(
-            &[cost(1, 1, 100, "2024-08-01", "2024-12-31")],
-            &BTreeSet::from([1]),
-            &[notice],
-        );
-        let parts: Vec<i128> = expansion.pieces.values().map(|p| p.micro).collect();
-        assert_eq!(parts.iter().sum::<i128>(), 100 * MICRO);
-        assert!(parts.iter().all(|p| (33 * MICRO..=34 * MICRO).contains(p)));
-    }
-
-    #[test]
-    fn a_notice_applies_until_the_next_one() {
-        let old = bescheid(1, "2024-08-01", &[(Some(10), 1_000), (Some(11), 1_000)]);
-        let new = bescheid(2, "2025-01-01", &[(Some(10), 3_000), (Some(11), 1_000)]);
-        let costs = [
-            // vor dem ersten Bescheid: der erste
-            cost(1, 1, 1_000, "2024-04-01", "2024-06-30"),
-            // über den Jahreswechsel: nach Tagen auf beide Bescheide
-            cost(2, 1, 9_200, "2024-12-01", "2025-01-31"),
-            // nach dem letzten: der letzte
-            cost(3, 1, 4_000, "2026-01-01", "2026-03-31"),
-        ];
-        let expansion = expand(&costs, &BTreeSet::from([1]), &[new, old]);
-        let of = |cost_id: i32| -> Vec<(i32, Option<i32>, i128)> {
-            let mut pieces: Vec<_> = expansion
-                .pieces
-                .values()
-                .filter(|p| p.cost_id == cost_id)
-                .map(|p| (p.bescheid_id, p.position_id, p.micro / MICRO))
-                .collect();
-            pieces.sort();
-            pieces
-        };
-        assert_eq!(of(1), vec![(1, Some(10), 500), (1, Some(11), 500)]);
-        // 31 Tage Dezember nach dem alten (1:1), 31 Tage Januar nach dem neuen (3:1)
-        assert_eq!(
-            of(2),
-            vec![
-                (1, Some(10), 2_300),
-                (1, Some(11), 2_300),
-                (2, Some(10), 3_450),
-                (2, Some(11), 1_150)
-            ]
-        );
-        assert_eq!(of(3), vec![(2, Some(10), 3_000), (2, Some(11), 1_000)]);
-        let december = expansion
-            .pieces
-            .values()
-            .find(|p| p.cost_id == 2 && p.bescheid_id == 1)
-            .unwrap();
-        assert_eq!(
-            (december.from, december.to),
-            (date("2024-12-01"), date("2024-12-31"))
-        );
-    }
-
-    #[test]
-    fn reports_groups_without_a_notice() {
-        let empty = bescheid(1, "2024-01-01", &[(Some(10), 0)]);
-        let expansion = expand(
-            &[cost(1, 1, 100, "2024-01-01", "2024-03-31")],
-            &BTreeSet::from([1]),
-            &[empty],
-        );
-        assert_eq!(expansion.missing.len(), 1);
-        assert!(expansion.costs.is_empty());
+        // Rechnung mit Bruchteilen eines Cents
+        let mut exact = cost(1, 1, 100, "2024-08-01", "2024-12-31");
+        exact.micro += 400_000;
+        let own = known(Some(1), "2024-08-01", 100, &[(10, 60), (11, 40)]);
+        let expansion = expand(std::slice::from_ref(&exact), &parents(), &[own]);
+        let sum: i128 = expansion.pieces.values().map(|p| p.micro).sum();
+        assert_eq!(sum, exact.micro);
+        assert!(expansion.unallocated.is_empty());
+        assert_eq!(distribute(100, &[1, 1, 1]).iter().sum::<i128>(), 100);
+        assert_eq!(distribute(-100, &[1, 2, 1]), [-25, -50, -25]);
     }
 }

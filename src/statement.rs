@@ -16,7 +16,7 @@ use crate::{
         self, ContractRow, CostRow, LetterRow, MeterRow, PositionRow, Property, Sender, SplitRow,
         Statement, TenancyRow, UnitRow, is_missing_access,
     },
-    split::{self, Expansion, Piece},
+    split::{self, Expansion, Known, Piece},
     store,
     web::{self, AppError, Shared},
 };
@@ -45,7 +45,9 @@ pub struct View {
     pub costs: Vec<CostRow>,
     /// Bescheide der Sammelpositionen
     pub splits: Vec<SplitRow>,
-    /// Sammelpositionen: werden nicht selbst verteilt, ihre Belege laut Bescheid aufgeteilt
+    /// Bekannte Aufteilungen der Belege von Sammelpositionen
+    pub known: Vec<Known>,
+    /// Sammelpositionen: werden nicht selbst verteilt, sondern ihre Belege aufgeteilt
     pub groups: BTreeSet<i32>,
     /// Belege der Rechnung mit den Anteilen der Unterpositionen
     pub expansion: Expansion,
@@ -66,6 +68,7 @@ pub struct Data {
     pub positions: Vec<PositionRow>,
     pub costs: Vec<CostRow>,
     pub splits: Vec<SplitRow>,
+    pub known: Vec<Known>,
     pub meters: Vec<MeterRow>,
     pub readings: Vec<calc::Reading>,
     pub letters: Vec<LetterRow>,
@@ -80,11 +83,13 @@ impl View {
         let contracts = model::contracts(db, &statement.unit_ids).await?;
         let tenancies = model::tenancies(db, statement.id).await?;
         let source = model::meter_source(db, property.id).await?;
+        let splits = model::splits(db, property.id).await?;
         Ok(Self::compute(Data {
             tenancies,
             positions: model::positions(db, property.id).await?,
             costs: model::costs(db, property.id).await?,
-            splits: model::splits(db, property.id).await?,
+            known: model::known_splits(db, property.id, &splits).await?,
+            splits,
             meters: source.meters,
             readings: source.readings,
             letters: model::letters(db, statement.id).await?,
@@ -178,9 +183,7 @@ impl View {
             .map(PositionRow::calc)
             .collect();
         let costs: Vec<calc::Cost> = data.costs.iter().map(CostRow::calc).collect();
-        let bescheide: Vec<split::Bescheid> =
-            data.splits.iter().filter_map(SplitRow::calc).collect();
-        let expansion = split::expand(&costs, &groups, &bescheide);
+        let expansion = split::expand(&costs, &model::parents(&data.positions), &data.known);
         let meters: Vec<calc::Meter> = data.meters.iter().map(MeterRow::calc).collect();
         let mut outcome = calc::calculate(&calc::Input {
             from: data.statement.from,
@@ -210,6 +213,7 @@ impl View {
             positions: data.positions,
             costs: data.costs,
             splits: data.splits,
+            known: data.known,
             groups,
             expansion,
             letters: data.letters,
@@ -238,8 +242,8 @@ impl View {
             .filter(move |p| p.parent_id == Some(group_id))
     }
 
-    /// Nicht umgelegter Teil der Belege einer Sammelposition im Zeitraum: Komponenten ohne
-    /// Unterposition
+    /// Nicht umgelegter Teil der Belege einer Sammelposition im Zeitraum: was ihren
+    /// Unterpositionen zur Summe fehlt
     pub fn unallocated(&self, group_id: i32) -> i64 {
         let period = (self.statement.from, self.statement.to);
         let micro: i128 = self
@@ -287,7 +291,7 @@ impl View {
         let title = self
             .splits
             .iter()
-            .find(|s| s.id == piece.bescheid_id)
+            .find(|s| Some(s.id) == piece.notice_id)
             .map_or("", |s| s.title.trim());
         match (language, title.is_empty()) {
             ("en", true) => format!("{origin}, share per assessment notice"),
@@ -621,7 +625,7 @@ fn order_positions(positions: &mut [PositionRow]) {
     });
 }
 
-/// Fehler und Hinweise zu Sammelpositionen: Belege ohne Bescheid, Unterpositionen mit eigenen
+/// Fehler und Hinweise zu Sammelpositionen: Belege ohne Aufteilung, Unterpositionen mit eigenen
 /// Belegen und Anteilen im selben Zeitraum
 fn group_checks(
     data: &Data,
@@ -636,23 +640,22 @@ fn group_checks(
             .find(|p| p.id == id)
             .map_or_else(String::new, |p| p.name.clone())
     };
-    let mut errors = BTreeSet::new();
-    for cost in expansion.missing.iter().filter(|c| inside(c.from, c.to)) {
-        let draft = data
-            .splits
-            .iter()
-            .any(|s| s.position_id == cost.position_id && s.draft.is_some());
-        errors.insert(format!(
-            "{}: Die Belege lassen sich nicht auf die Unterpositionen aufteilen, es gibt {}. \
-             Bitte bei der Kostenposition den Bescheid hochladen oder eintragen und speichern.",
-            name(cost.position_id),
-            if draft {
-                "nur einen noch nicht gespeicherten Entwurf eines Bescheids"
-            } else {
-                "keinen Bescheid"
-            }
-        ));
-    }
+    let errors = expansion
+        .missing
+        .iter()
+        .filter(|c| inside(c.from, c.to))
+        .map(|cost| {
+            format!(
+                "{}: Der Beleg vom {} bis {} über {} ist noch nicht auf die Unterpositionen \
+                 aufgeteilt. Bitte beim Beleg die Beträge eintragen oder bei der \
+                 Kostenposition den Bescheid hochladen und speichern.",
+                name(cost.position_id),
+                cost.from,
+                cost.to,
+                euro(split::cents(cost.micro))
+            )
+        })
+        .collect();
     let mut warnings = Vec::new();
     for child in data.positions.iter().filter(|p| p.parent_id.is_some()) {
         let Some(group) = child.parent_id.filter(|id| groups.contains(id)) else {
@@ -675,7 +678,7 @@ fn group_checks(
             ));
         }
     }
-    (errors.into_iter().collect(), warnings)
+    (errors, warnings)
 }
 
 /// Ergänzt die gespeicherten Daten eines früher erzeugten Schreibens um Felder, die es damals
@@ -1053,7 +1056,7 @@ pub mod sample {
                 position(2, "Wasser", Key::Consumption, 2),
                 position(3, "Grundsteuer", Key::Area, 1),
                 position(4, "Müll", Key::Units, 8),
-                // Sammelposition mit zwei Unterpositionen, aufgeteilt laut Bescheid
+                // Sammelposition mit zwei Unterpositionen
                 position(5, "Grundbesitzabgaben", Key::Area, 1),
                 PositionRow {
                     parent_id: Some(5),
@@ -1077,31 +1080,24 @@ pub mod sample {
                 title: "Bescheid 2025".into(),
                 from: d("2025-01-01"),
                 to: Some(d("2025-12-31")),
-                total: Some(6_000),
+                total: Some(3_000),
                 file: String::new(),
                 file_name: String::new(),
                 preview: String::new(),
                 recognized: String::new(),
-                draft: None,
+                content: model::Content::default(),
+                confirmed: true,
                 scanning: false,
                 scan_note: String::new(),
-                shares: vec![
-                    model::ShareRow {
-                        label: "Straßenreinigung".into(),
-                        amount: 2_000,
-                        position_id: Some(6),
-                    },
-                    model::ShareRow {
-                        label: "Niederschlagswasser".into(),
-                        amount: 3_500,
-                        position_id: Some(7),
-                    },
-                    model::ShareRow {
-                        label: "Mahngebühr".into(),
-                        amount: 500,
-                        position_id: None,
-                    },
-                ],
+            }],
+            // Beleg 5 über dieselbe Summe übernimmt die Aufteilung
+            known: vec![Known {
+                group: 5,
+                amount: 3_000,
+                date: d("2025-06-01"),
+                cost_id: Some(4),
+                notice_id: Some(1),
+                shares: vec![(6, 1_000 * calc::MICRO), (7, 1_750 * calc::MICRO)],
             }],
             meters: vec![meter(1, 1), meter(2, 2)],
             readings: vec![
@@ -1263,9 +1259,9 @@ mod tests {
     }
 
     #[test]
-    fn splits_a_group_by_its_notice() {
+    fn splits_the_costs_of_a_group() {
         let view = sample::view();
-        // Belege der Sammelposition: 60 €, davon 5 € nicht umgelegt (Mahngebühr)
+        // Belege der Sammelposition: 60 €, davon 5 € nicht umgelegt
         let total = |id: i32| view.outcome.total(id).map(calc::Total::billed);
         assert_eq!(total(5), None);
         assert_eq!(total(6), Some(2_000));
@@ -1300,9 +1296,9 @@ mod tests {
     }
 
     #[test]
-    fn reports_groups_without_a_notice() {
+    fn reports_costs_without_a_split() {
         let mut view = sample::view();
-        view.splits[0].draft = Some(Vec::new());
+        view.costs[4].amount = 3_001;
         let view = View::compute(Data {
             property: view.property,
             units: view.units,
@@ -1312,6 +1308,7 @@ mod tests {
             positions: view.positions,
             costs: view.costs,
             splits: view.splits,
+            known: view.known,
             meters: Vec::new(),
             readings: Vec::new(),
             letters: view.letters,
@@ -1321,7 +1318,7 @@ mod tests {
             view.outcome
                 .errors
                 .iter()
-                .any(|e| e.starts_with("Grundbesitzabgaben:") && e.contains("Entwurf")),
+                .any(|e| e.starts_with("Grundbesitzabgaben:") && e.contains("30,01")),
             "{:?}",
             view.outcome.errors
         );

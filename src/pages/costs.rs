@@ -11,7 +11,7 @@ use axum::{
 use serde::Deserialize;
 use tokio_postgres::GenericClient;
 
-use super::{BASE, optional_date, parse_date, redirect_with};
+use super::{BASE, optional_date, parse_date, redirect_with, shares};
 use crate::{
     calc,
     date::Date,
@@ -20,7 +20,7 @@ use crate::{
     format::{amount_input, euro},
     formula,
     model::{self, Category, CostRow, PositionRow, Property, Transaction},
-    period,
+    period, split,
     web::{AppError, PageResult, Shared, render},
 };
 
@@ -50,9 +50,9 @@ pub struct Summary {
     pub complete: bool,
     /// Einzelbeträge je Mieter brauchen keinen Beleg
     pub direct: bool,
-    /// Bei Unterpositionen die Sammelposition, deren Belege laut Bescheid aufgeteilt werden
+    /// Bei Unterpositionen die Sammelposition, deren Belege aufgeteilt werden
     pub parent: String,
-    /// Sammelposition: Belege werden laut Bescheid aufgeteilt
+    /// Sammelposition: Belege werden auf die Unterpositionen aufgeteilt
     pub group: bool,
 }
 
@@ -66,6 +66,8 @@ pub struct CostView {
     pub formula: String,
     pub note: String,
     pub transaction: bool,
+    /// Beleg einer Sammelposition, der noch nicht aufgeteilt ist
+    pub open: bool,
 }
 
 pub struct Suggestion {
@@ -214,6 +216,8 @@ pub async fn page(
         });
     }
 
+    let splits = model::splits(&**db, property_id).await?;
+    let known = model::known_splits(&**db, property_id, &splits).await?;
     let costs = all_costs
         .iter()
         .filter(|c| selected.is_none_or(|id| c.position_id == id))
@@ -230,6 +234,7 @@ pub async fn page(
                 formula: c.formula.clone(),
                 note: c.note.clone(),
                 transaction: c.transaction_id.is_some(),
+                open: groups.contains(&c.position_id) && split::find(&c.calc(), &known).is_none(),
             }
         })
         .collect();
@@ -460,6 +465,7 @@ impl CostForm {
 #[template(path = "cost.html")]
 struct CostPage {
     nav: &'static str,
+    notice: String,
     errors: Vec<String>,
     property: Property,
     /// `None` für einen neuen Beleg
@@ -470,6 +476,8 @@ struct CostPage {
     preview: String,
     back: String,
     action: String,
+    /// Aufteilung auf die Unterpositionen, bei Belegen von Sammelpositionen
+    panel: Option<shares::Panel>,
 }
 
 pub struct TransactionView {
@@ -495,6 +503,7 @@ async fn cost_page(
     property_id: i32,
     id: Option<i32>,
     mut form: CostForm,
+    notice: String,
     errors: Vec<String>,
 ) -> PageResult {
     let property = model::property(db, property_id).await?;
@@ -507,8 +516,17 @@ async fn cost_page(
     let view = view_period(db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
     form.anzeige_von = view.0.iso();
     form.anzeige_bis = view.1.iso();
+    let panel = match id {
+        Some(id) => {
+            let (_, cost) = cost_row(db, id).await?;
+            shares::panel(db, property_id, &cost, &positions).await?
+        }
+        None => None,
+    };
     render(&CostPage {
         nav: "nebenkosten",
+        notice,
+        panel,
         errors,
         back: list_url(property_id, view),
         action: match id {
@@ -631,7 +649,7 @@ pub async fn new_form(
         form.von = from.iso();
         form.bis = to.iso();
     }
-    cost_page(&**db, property_id, None, form, Vec::new()).await
+    cost_page(&**db, property_id, None, form, String::new(), Vec::new()).await
 }
 
 /// Speichert einen Beleg; `false`, wenn sein Umsatz schon ein Beleg ist
@@ -680,11 +698,13 @@ pub async fn create(
     let positions = model::positions(&**db, property_id).await?;
     let cost = match form.validate(&positions) {
         Ok(cost) => cost,
-        Err(errors) => return cost_page(&**db, property_id, None, form, errors).await,
+        Err(errors) => {
+            return cost_page(&**db, property_id, None, form, String::new(), errors).await;
+        }
     };
     if !insert_cost(&**db, &cost).await? {
         let message = "Dieser Umsatz ist schon ein Beleg.".to_owned();
-        return cost_page(&**db, property_id, None, form, vec![message]).await;
+        return cost_page(&**db, property_id, None, form, String::new(), vec![message]).await;
     }
     let view = view_period(&**db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
     let name = positions
@@ -710,7 +730,7 @@ pub async fn create(
     Ok(redirect_with(&list_url(property_id, view), &notice))
 }
 
-async fn cost_row(db: &impl GenericClient, id: i32) -> Result<(i32, CostRow), AppError> {
+pub async fn cost_row(db: &impl GenericClient, id: i32) -> Result<(i32, CostRow), AppError> {
     let row = db
         .query_opt(
             "SELECT p.property_id FROM operating_costs.costs c
@@ -732,6 +752,7 @@ async fn cost_row(db: &impl GenericClient, id: i32) -> Result<(i32, CostRow), Ap
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct ViewForm {
+    pub hinweis: String,
     pub anzeige_von: String,
     pub anzeige_bis: String,
 }
@@ -748,7 +769,7 @@ pub async fn edit_form(
         anzeige_bis: view.anzeige_bis,
         ..CostForm::from_row(&cost)
     };
-    cost_page(&**db, property_id, Some(id), form, Vec::new()).await
+    cost_page(&**db, property_id, Some(id), form, view.hinweis, Vec::new()).await
 }
 
 pub async fn update(
@@ -757,11 +778,13 @@ pub async fn update(
     Form(form): Form<CostForm>,
 ) -> PageResult {
     let db = state.db().await?;
-    let (property_id, _) = cost_row(&**db, id).await?;
+    let (property_id, before) = cost_row(&**db, id).await?;
     let positions = model::positions(&**db, property_id).await?;
     let cost = match form.validate(&positions) {
         Ok(cost) => cost,
-        Err(errors) => return cost_page(&**db, property_id, Some(id), form, errors).await,
+        Err(errors) => {
+            return cost_page(&**db, property_id, Some(id), form, String::new(), errors).await;
+        }
     };
     db.execute(
         "UPDATE operating_costs.costs SET position_id = $2, amount = round($3::bigint / 100.0, 2),
@@ -778,6 +801,14 @@ pub async fn update(
         ],
     )
     .await?;
+    if cost.position_id != before.position_id {
+        // Die Aufteilung gehört zu den Unterpositionen der bisherigen Position
+        db.execute(
+            "DELETE FROM operating_costs.cost_splits WHERE cost_id = $1",
+            &[&id],
+        )
+        .await?;
+    }
     let view = view_period(&**db, property_id, &form.anzeige_von, &form.anzeige_bis).await?;
     Ok(redirect_with(
         &list_url(property_id, view),
