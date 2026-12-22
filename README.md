@@ -135,6 +135,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.13.1 (2026-12-22)
+
+- Gesamt-PDF: Schreiben, die vor den Sammelpositionen erzeugt wurden, führen nicht mehr zum Fehler „undefined value“
+
 ### 0.13.0 (2026-12-22)
 
 - Teile aus dem Service receipts werden nicht mehr vorgeschlagen, schon gebuchte bleiben; Menüpunkt „Belege“ entfällt
