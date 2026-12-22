@@ -136,6 +136,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.15.0 (2026-12-22)
+
+- Bescheide werden im Hintergrund gelesen: Die Seite erscheint sofort mit Fortschrittsanzeige und lädt sich neu, sobald der Vorschlag da ist
+
 ### 0.14.0 (2026-12-22)
 
 - Abrechnung: neue Vorauszahlungen lassen sich nachträglich einzeln oder alle auf einmal in die Eingangskontrolle übernehmen
