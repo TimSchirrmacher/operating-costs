@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.2 (2026-12-22)
+
+- Zuordnung der Kategorien zeigt den Zweck „Sonstiges (steuerrelevant)“
+
 ### 0.19.1 (2026-12-22)
 
 - Digitale PDFs werden mit ihren Zeilen und Spalten gelesen, dadurch erkennt der Service Bescheide als PDF zuverlässiger
