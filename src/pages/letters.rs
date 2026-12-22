@@ -17,7 +17,7 @@ use crate::{
     format::euro,
     mail::{self, MailForm, Summary},
     model::{self, LetterInput, LetterRow},
-    statement::{self, Adjustment, View},
+    statement::{self, View},
     web::{AppError, PageResult, Shared, render},
 };
 
@@ -379,11 +379,8 @@ async fn page_with_mail(
             .short_month(),
         generated: letter.generated.clone().unwrap_or_default(),
         stale,
-        can_record: letter.generated.is_some()
-            && letter.new_prepayment.is_some()
-            && letter.new_from.is_some()
-            && !letter.recorded,
-        recorded: letter.recorded,
+        can_record: view.announced(letter).is_some() && !view.is_recorded(letter),
+        recorded: view.is_recorded(letter),
         mail,
         status,
     })
@@ -647,33 +644,17 @@ pub async fn tex(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult
     file_response(&state, id, "tex", "text/plain; charset=utf-8", true).await
 }
 
-/// Trägt die neue Vorauszahlung aus dem erzeugten Schreiben in die Eingangskontrolle ein
+/// Trägt die neue Vorauszahlung in die Eingangskontrolle ein
 pub async fn record(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
     let mut db = state.db().await?;
     let (view, letter) = load(&**db, id).await?;
-    let (Some(new), Some(from)) = (letter.new_prepayment, letter.new_from) else {
-        return page_for(
-            &**db,
-            &view,
-            &letter,
-            String::new(),
-            vec!["Das erzeugte Schreiben enthält keine neue Vorauszahlung.".into()],
-        )
-        .await;
-    };
-    let old = view
-        .contract(letter.contract_id)
-        .and_then(|c| {
-            c.calc
-                .amount_at(from.add_months(-1))
-                .or_else(|| c.calc.amount_at(from))
-        })
-        .map_or(0, |a| a.prepayment);
-    let adjustment = Adjustment {
-        old,
-        new,
-        from,
-        suggested: false,
+    let Some(adjustment) = view.announced(&letter) else {
+        let message = if letter.generated.is_some() {
+            "Das erzeugte Schreiben enthält keine neue Vorauszahlung."
+        } else {
+            "Für dieses Schreiben ist keine neue Vorauszahlung festgelegt."
+        };
+        return page_for(&**db, &view, &letter, String::new(), vec![message.into()]).await;
     };
     let tx = db.transaction().await?;
     match statement::record(&*tx, letter.id, letter.contract_id, &adjustment).await? {

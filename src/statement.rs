@@ -336,6 +336,42 @@ impl View {
             .ok_or_else(|| format!("„{text}“ ist kein Monat (MM/JJJJ) für die neue Vorauszahlung."))
     }
 
+    /// Vorauszahlung vor der Änderung im Monat `from`. Nach dem Eintragen in die
+    /// Eingangskontrolle gilt ab `from` schon die neue.
+    fn prepayment_before(&self, contract_id: i32, from: Date) -> Option<i64> {
+        let calc = &self.contract(contract_id)?.calc;
+        calc.amount_at(from.add_months(-1))
+            .or_else(|| calc.amount_at(from))
+            .map(|amount| amount.prepayment)
+    }
+
+    /// Neue Vorauszahlung für die Eingangskontrolle: die im erzeugten Schreiben angekündigte,
+    /// vor dem Erzeugen die festgelegte
+    pub fn announced(&self, letter: &LetterRow) -> Option<Adjustment> {
+        if letter.generated.is_none() {
+            return self.adjustment(letter).ok().flatten();
+        }
+        let from = letter.new_from?;
+        Some(Adjustment {
+            old: self
+                .prepayment_before(letter.contract_id, from)
+                .unwrap_or(0),
+            new: letter.new_prepayment?,
+            from,
+            suggested: false,
+        })
+    }
+
+    /// Steht die neue Vorauszahlung schon in der Eingangskontrolle?
+    pub fn is_recorded(&self, letter: &LetterRow) -> bool {
+        (letter.generated.is_some() && letter.recorded)
+            || self.announced(letter).is_some_and(|adjustment| {
+                self.contract(letter.contract_id)
+                    .and_then(|contract| contract.calc.amount_at(adjustment.from))
+                    .is_some_and(|amount| amount.prepayment == adjustment.new)
+            })
+    }
+
     /// Neue Vorauszahlung: von Hand eingetragen oder ab der Schwelle vorgeschlagen. Keine,
     /// wenn das Mietverhältnis vorher endet.
     pub fn adjustment(&self, letter: &LetterRow) -> Result<Option<Adjustment>, String> {
@@ -353,14 +389,7 @@ impl View {
         if contract.calc.end.is_some_and(|end| end < from) {
             return Ok(None);
         }
-        // Bisher: die Vorauszahlung im Monat davor. Nach dem Eintragen in die
-        // Eingangskontrolle gilt ab `from` schon die neue.
-        let Some(current) = contract
-            .calc
-            .amount_at(from.add_months(-1))
-            .or_else(|| contract.calc.amount_at(from))
-            .map(|a| a.prepayment)
-        else {
+        let Some(current) = self.prepayment_before(letter.contract_id, from) else {
             return Ok(None);
         };
         if inputs.anpassung == "betrag" {
@@ -1118,6 +1147,43 @@ pub mod sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vor dem Erzeugen gilt die festgelegte Vorauszahlung, danach die im Schreiben genannte
+    #[test]
+    fn announces_what_the_letter_says() {
+        let mut view = sample::view();
+        let mut letter = view.letters[0].clone();
+        letter.generated = None;
+        letter.inputs.anpassung = "betrag".into();
+        letter.inputs.neue_vorauszahlung = "333".into();
+        let planned = view.announced(&letter).unwrap();
+        assert_eq!(planned.new, 33_300);
+        assert!(!view.is_recorded(&letter));
+
+        letter.generated = Some("10.07.2025 12:00".into());
+        letter.new_prepayment = Some(31_000);
+        letter.new_from = Some(planned.from);
+        let announced = view.announced(&letter).unwrap();
+        assert_eq!((announced.old, announced.new), (planned.old, 31_000));
+        assert!(!view.is_recorded(&letter));
+
+        // Von Hand oder von hier eingetragen
+        let contract = view
+            .contracts
+            .iter_mut()
+            .find(|c| c.calc.id == letter.contract_id)
+            .unwrap();
+        contract.calc.amounts.push(calc::Amount {
+            from: planned.from,
+            prepayment: 31_000,
+        });
+        assert!(view.is_recorded(&letter));
+        assert_eq!(view.announced(&letter).unwrap().old, planned.old);
+
+        letter.new_prepayment = None;
+        letter.new_from = None;
+        assert!(view.announced(&letter).is_none());
+    }
 
     /// Schreiben aus der Zeit vor den Sammelpositionen im Gesamt-PDF
     #[test]

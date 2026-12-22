@@ -166,6 +166,10 @@ pub fn router() -> Router<Shared> {
             "/nebenkosten/abrechnungen/{id}/erzeugen",
             post(statements::generate_all),
         )
+        .route(
+            "/nebenkosten/abrechnungen/{id}/hinterlegen",
+            post(statements::take_over),
+        )
         .route("/nebenkosten/abrechnungen/{id}/pdf", get(statements::pdf))
         .route(
             "/nebenkosten/abrechnungen/{id}/export",

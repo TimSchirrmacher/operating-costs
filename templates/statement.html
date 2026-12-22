@@ -37,6 +37,7 @@
     <h2>Mieter <small>{{ generated }} von {{ letters }} Schreiben erzeugt, {{ ready }} ohne Fehler</small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">„Veraltet“: Belege, Ablesungen oder Eingaben haben sich seit dem Erzeugen geändert. Einfach neu erzeugen.</span></span></h2>
     <div class="actions">
       <form method="post" action="/nebenkosten/abrechnungen/{{ id }}/erzeugen"><button type="submit"{% if ready == 0 %} disabled{% endif %}>Alle Schreiben erzeugen</button></form>
+      {% if open_takeovers > 0 %}<form method="post" action="/nebenkosten/abrechnungen/{{ id }}/hinterlegen"><button type="submit" class="secondary" title="Trägt die neuen Vorauszahlungen als Sollmiete in die Eingangskontrolle ein">{% if open_takeovers == 1 %}Neue Vorauszahlung{% else %}{{ open_takeovers }} neue Vorauszahlungen{% endif %} in Eingangskontrolle übernehmen</button></form>{% endif %}
       {% if generated > 0 %}<a class="button secondary" href="/nebenkosten/abrechnungen/{{ id }}/pdf" target="_blank" rel="noopener">Alle als ein PDF</a>{% endif %}
     </div>
   </div>
@@ -52,7 +53,8 @@
         <td class="num">{{ p.cost }}</td>
         <td class="num">{{ p.prepayments }}</td>
         <td class="num nowrap">{% if p.kind == "nach" %}<b>{{ p.balance }}</b>{% else %}{{ p.balance }}{% endif %}</td>
-        <td class="small">{{ p.adjustment }}{% if p.recorded %} <span class="chip ok">eingetragen</span>{% endif %}</td>
+        <td class="small">{{ p.adjustment }}{% if p.recorded %} <span class="chip ok">eingetragen</span>{% else if !p.takeover.is_empty() %}
+          <form method="post" action="/nebenkosten/abrechnungen/{{ id }}/hinterlegen"><input type="hidden" name="schreiben" value="{{ p.letter_id.unwrap_or_default() }}"><button type="submit" class="secondary" title="{{ p.takeover }} in die Eingangskontrolle eintragen">Übernehmen</button></form>{% endif %}</td>
         <td class="small">
           {% if p.letter_id.is_some() %}
             {% if !p.errors.is_empty() %}<span class="chip late">{{ p.errors.len() }} fehlt</span> {{ p.errors[0] }}

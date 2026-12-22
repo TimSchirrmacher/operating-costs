@@ -21,7 +21,7 @@ use crate::{
     exchange::{Cell, Table},
     filters,
     format::{euro, parse_amount},
-    model::{self, LetterInput, Property, Settings, Statement, UnitRow},
+    model::{self, LetterInput, LetterRow, Property, Settings, Statement, UnitRow},
     statement::{self, View},
     store::slug,
     web::{AppError, PageResult, Shared, render},
@@ -520,7 +520,10 @@ pub struct PartRow {
     pub errors: Vec<String>,
     pub generated: String,
     pub stale: bool,
+    /// Neue Vorauszahlung steht in der Eingangskontrolle
     pub recorded: bool,
+    /// Neue Vorauszahlung, die noch in die Eingangskontrolle kann, etwa „240,00 € ab 08/2025“
+    pub takeover: String,
     /// Mailversand: Tag und Adressen des letzten Versands, leer = nicht per Mail verschickt
     pub mailed_on: String,
     pub mailed_to: String,
@@ -580,6 +583,8 @@ struct Page {
     contract_choices: Vec<Choice>,
     ready: usize,
     generated: usize,
+    /// Neue Vorauszahlungen, die noch in die Eingangskontrolle sollen
+    open_takeovers: usize,
     letters: usize,
 }
 
@@ -775,7 +780,12 @@ pub async fn page(
             errors,
             generated: letter.and_then(|l| l.generated.clone()).unwrap_or_default(),
             stale,
-            recorded: letter.is_some_and(|l| l.recorded),
+            recorded: letter.is_some_and(|l| view.is_recorded(l)),
+            takeover: letter
+                .filter(|l| !view.is_recorded(l))
+                .and_then(|l| view.announced(l))
+                .map(|a| format!("{} ab {}", euro(a.new), a.from.short_month()))
+                .unwrap_or_default(),
             mailed_on: letter.map(|l| l.mailed_on.clone()).unwrap_or_default(),
             mailed_to: letter.map(|l| l.mailed_to.clone()).unwrap_or_default(),
             mail_pending: letter
@@ -978,6 +988,7 @@ pub async fn page(
         contract_choices,
         ready,
         generated,
+        open_takeovers: view.letters.iter().filter(|l| is_open(&view, l)).count(),
         letters: view.letters.len(),
         property: view.property.clone(),
     })
@@ -1207,6 +1218,56 @@ pub async fn generate_all(State(state): State<Shared>, Path(id): Path<i32>) -> P
         notice.push_str(note);
     }
     Ok(redirect_with(&format!("{BASE}/abrechnungen/{id}"), &notice))
+}
+
+#[derive(Deserialize)]
+pub struct TakeoverForm {
+    /// Nur dieses Schreiben, ohne Angabe alle offenen
+    schreiben: Option<i32>,
+}
+
+/// Trägt neue Vorauszahlungen in die Eingangskontrolle ein: für ein Schreiben oder für alle
+/// offenen, bei denen das Eintragen nicht abgewählt ist
+pub async fn take_over(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<TakeoverForm>,
+) -> PageResult {
+    let mut db = state.db().await?;
+    let view = View::load(&**db, id).await?;
+    let mut messages = Vec::new();
+    for letter in &view.letters {
+        let chosen = match form.schreiben {
+            Some(only) => letter.id == only,
+            None => is_open(&view, letter),
+        };
+        let Some(adjustment) = view.announced(letter).filter(|_| chosen) else {
+            continue;
+        };
+        let tenant = view
+            .contract(letter.contract_id)
+            .map_or(letter.tenant.as_str(), |c| c.tenant());
+        let tx = db.transaction().await?;
+        match statement::record(&*tx, letter.id, letter.contract_id, &adjustment).await? {
+            Ok(text) => {
+                tx.commit().await?;
+                messages.push(format!("{tenant}: {text}"));
+            }
+            Err(message) => messages.push(format!("{tenant}: Nicht eingetragen. {message}")),
+        }
+    }
+    if messages.is_empty() {
+        messages.push("Keine neue Vorauszahlung zum Eintragen.".into());
+    }
+    Ok(redirect_with(
+        &format!("{BASE}/abrechnungen/{id}"),
+        &messages.join(" "),
+    ))
+}
+
+/// Neue Vorauszahlung, die noch in die Eingangskontrolle soll
+fn is_open(view: &View, letter: &LetterRow) -> bool {
+    letter.inputs.records() && !view.is_recorded(letter) && view.announced(letter).is_some()
 }
 
 /// Alle erzeugten Schreiben in einem PDF, zum Drucken
