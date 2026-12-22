@@ -787,10 +787,7 @@ pub async fn generate(
         .await?
         .get(0);
     let mut notice = format!("Abrechnung für {tenant} erzeugt.");
-    if let Some(adjustment) = adjustment
-        .as_ref()
-        .filter(|_| letter.inputs.records())
-    {
+    if let Some(adjustment) = adjustment.as_ref().filter(|_| letter.inputs.records()) {
         match record(&*tx, letter.id, letter.contract_id, adjustment).await? {
             Ok(text) => notice.push_str(&format!(" {text}")),
             Err(message) => return Ok(Err(vec![message])),
