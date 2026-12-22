@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.1 (2026-12-22)
+
+- Digitale PDFs werden mit ihren Zeilen und Spalten gelesen, dadurch erkennt der Service Bescheide als PDF zuverlässiger
+
 ### 0.19.0 (2026-12-22)
 
 - Tabelle cost_parts: wohin jeder Beleg zählt, für andere Services (Rolle operating_costs_reader), etwa die Umsatzdetails
