@@ -1044,8 +1044,6 @@ pub async fn all_categories(db: &impl GenericClient) -> Result<Option<Vec<Catego
 #[derive(Clone, Debug)]
 pub struct Transaction {
     pub id: i64,
-    /// Nummer des Teils eines aufgeteilten Umsatzes (Service receipts), 0 = ganzer Umsatz
-    pub part: i16,
     pub date: Date,
     /// Ausgang negativ
     pub amount: i64,
@@ -1055,12 +1053,13 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    /// "123" für einen ganzen Umsatz, "123-2" für den zweiten Teil
     pub fn key(&self) -> String {
-        transaction_key(self.id, self.part)
+        transaction_key(self.id, 0)
     }
 }
 
+/// "123" für einen ganzen Umsatz, "123-2" für den zweiten Teil. Teile gibt es nur noch in
+/// Belegen aus der Zeit des Service receipts.
 pub fn transaction_key(id: i64, part: i16) -> String {
     if part == 0 {
         id.to_string()
@@ -1078,58 +1077,27 @@ pub fn parse_transaction_key(key: &str) -> Option<(i64, i16)> {
     }
 }
 
-/// Darf operating-costs die Teile aufgeteilter Umsätze lesen (Rolle receipts_reader)?
-pub async fn parts_readable(db: &impl GenericClient) -> Result<bool, AppError> {
-    readable(db, "receipts", "parts").await
-}
-
-/// Ganze Umsätze der Kategorien; aufgeteilte stattdessen mit ihren Teilen, jeder Teil in
-/// seiner Kategorie (ohne eigene in der des Umsatzes)
-const CANDIDATES_WITH_PARTS: &str = "
-    SELECT t.id, 0::int2 AS part, t.booking_date, round(t.amount * 100)::bigint AS cents,
-           coalesce(t.counterparty_name, '') AS counterparty, t.description,
-           a.category_id
-    FROM categorization.assignments a
-    JOIN bank.transactions t ON t.id = a.transaction_id
-    WHERE NOT EXISTS (SELECT FROM receipts.parts sp WHERE sp.transaction_id = t.id)
-    UNION ALL
-    SELECT t.id, sp.position, t.booking_date, round(sp.amount * 100)::bigint,
-           coalesce(t.counterparty_name, ''), sp.label || ' – ' || t.description,
-           coalesce(sp.category_id, a.category_id)
-    FROM receipts.parts sp
-    JOIN bank.transactions t ON t.id = sp.transaction_id
-    LEFT JOIN categorization.assignments a ON a.transaction_id = t.id";
-
-const CANDIDATES_WITHOUT_PARTS: &str = "
-    SELECT t.id, 0::int2 AS part, t.booking_date, round(t.amount * 100)::bigint AS cents,
+/// Umsätze mit ihrer Kategorie
+const CANDIDATES: &str = "
+    SELECT t.id, t.booking_date, round(t.amount * 100)::bigint AS cents,
            coalesce(t.counterparty_name, '') AS counterparty, t.description,
            a.category_id
     FROM categorization.assignments a
     JOIN bank.transactions t ON t.id = a.transaction_id";
 
-fn candidates(parts: bool) -> &'static str {
-    if parts {
-        CANDIDATES_WITH_PARTS
-    } else {
-        CANDIDATES_WITHOUT_PARTS
-    }
-}
-
 fn transaction_from(row: &tokio_postgres::Row) -> Result<Transaction, AppError> {
     Ok(Transaction {
         id: row.get(0),
-        part: row.get(1),
-        date: required_date(row, 2)?,
-        amount: row.get(3),
-        counterparty: row.get(4),
-        description: row.get(5),
-        category_id: row.get(6),
+        date: required_date(row, 1)?,
+        amount: row.get(2),
+        counterparty: row.get(3),
+        description: row.get(4),
+        category_id: row.get(5),
     })
 }
 
 /// Umsätze der Kategorien im Zeitraum, die noch kein Beleg sind. `ignored` wählt die
-/// ignorierten statt der offenen. `None` ohne Leserecht. Ist ein Umsatz im Ganzen schon
-/// Beleg, werden seine Teile nicht mehr vorgeschlagen.
+/// ignorierten statt der offenen. `None` ohne Leserecht.
 pub async fn transactions(
     db: &impl GenericClient,
     category_ids: &[i32],
@@ -1137,20 +1105,17 @@ pub async fn transactions(
     to: Date,
     ignored: bool,
 ) -> Result<Option<Vec<Transaction>>, AppError> {
-    let parts = parts_readable(db).await?;
     let sql = format!(
-        "SELECT x.id, x.part, to_char(x.booking_date, 'YYYY-MM-DD'), x.cents, x.counterparty,
+        "SELECT x.id, to_char(x.booking_date, 'YYYY-MM-DD'), x.cents, x.counterparty,
                 x.description, x.category_id
-         FROM ({}) x
+         FROM ({CANDIDATES}) x
          WHERE x.category_id = ANY($1)
            AND x.booking_date BETWEEN $2::text::date AND $3::text::date
-           AND NOT EXISTS (SELECT FROM operating_costs.costs c WHERE c.transaction_id = x.id
-                           AND c.transaction_part IN (x.part, 0))
+           AND NOT EXISTS (SELECT FROM operating_costs.costs c WHERE c.transaction_id = x.id)
            AND EXISTS (SELECT FROM operating_costs.ignored_transactions i
-                       WHERE i.transaction_id = x.id AND i.part = x.part) = $4
-         ORDER BY x.booking_date DESC, x.id DESC, x.part
-         LIMIT 300",
-        candidates(parts)
+                       WHERE i.transaction_id = x.id AND i.part = 0) = $4
+         ORDER BY x.booking_date DESC, x.id DESC
+         LIMIT 300"
     );
     let rows = match db
         .query(&sql, &[&category_ids, &from.iso(), &to.iso(), &ignored])
@@ -1191,35 +1156,21 @@ pub async fn bookings(
     Ok(Some(bookings))
 }
 
-/// Ein Umsatz oder ein Teil davon über seinen Schlüssel ("123" oder "123-2")
+/// Der ganze Umsatz über seinen Schlüssel. Für Teile ("123-2", nur noch in alten Belegen) `None`.
 pub async fn transaction(
     db: &impl GenericClient,
     key: &str,
 ) -> Result<Option<Transaction>, AppError> {
-    let Some((id, part)) = parse_transaction_key(key) else {
+    let Some((id, 0)) = parse_transaction_key(key) else {
         return Ok(None);
     };
-    let parts = parts_readable(db).await?;
-    if part > 0 && !parts {
-        return Ok(None);
-    }
-    let sql = if part == 0 {
-        "SELECT t.id, 0::int2, to_char(t.booking_date, 'YYYY-MM-DD'),
+    let sql = "SELECT t.id, to_char(t.booking_date, 'YYYY-MM-DD'),
                 round(t.amount * 100)::bigint, coalesce(t.counterparty_name, ''), t.description,
                 coalesce(a.category_id, 0)
          FROM bank.transactions t
          LEFT JOIN categorization.assignments a ON a.transaction_id = t.id
-         WHERE t.id = $1 AND $2::int2 = 0"
-    } else {
-        "SELECT t.id, sp.position, to_char(t.booking_date, 'YYYY-MM-DD'),
-                round(sp.amount * 100)::bigint, coalesce(t.counterparty_name, ''),
-                sp.label || ' – ' || t.description, coalesce(sp.category_id, a.category_id, 0)
-         FROM receipts.parts sp
-         JOIN bank.transactions t ON t.id = sp.transaction_id
-         LEFT JOIN categorization.assignments a ON a.transaction_id = t.id
-         WHERE sp.transaction_id = $1 AND sp.position = $2"
-    };
-    let row = match db.query_opt(sql, &[&id, &part]).await {
+         WHERE t.id = $1";
+    let row = match db.query_opt(sql, &[&id]).await {
         Ok(row) => row,
         Err(error) if is_missing_access(&error) => return Ok(None),
         Err(error) => return Err(error.into()),
