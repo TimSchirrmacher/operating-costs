@@ -136,6 +136,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.13.4 (2026-12-22)
+
+- Interner Umbau: gemeinsamer Code kommt aus immobilien-stack
+
 ### 0.13.3 (2026-12-22)
 
 - Neue Vorauszahlung: Die Übernahme in die Eingangskontrolle ist immer vorausgewählt, auch bei importierten Schreiben
