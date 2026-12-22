@@ -670,6 +670,11 @@ impl SplitRow {
         }
     }
 
+    /// Gilt an diesem Tag; ohne „Bis“ auch danach
+    pub fn covers(&self, day: Date) -> bool {
+        self.from <= day && self.to.is_none_or(|to| day <= to)
+    }
+
     /// Fälligkeit einer Rate, ohne Angabe der Beginn des Bescheids
     pub fn due(&self, column: usize) -> Date {
         self.content

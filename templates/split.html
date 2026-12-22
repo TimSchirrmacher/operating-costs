@@ -35,7 +35,7 @@
 <form class="panel stack scan-form" method="post" action="/nebenkosten/bescheide/{{ id }}">
   <div class="fields">
     <label class="wide">Titel <input name="titel" value="{{ title }}" maxlength="200" placeholder="z. B. Grundbesitzabgaben 2025"></label>
-    <label><span>Gilt ab<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Belege über die Summe einer Rate übernehmen deren Beträge. Andere Belege aus der Zeit von „Gilt ab“ bis „Bis“ (ohne Angabe bis zum nächsten Bescheid) werden im Verhältnis der Beträge aufgeteilt, wenn sie noch keine Aufteilung haben.</span></span></span>
+    <label><span>Gilt ab<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Belege über die Summe einer Rate übernehmen deren Beträge. Andere Belege aus der Zeit von „Gilt ab“ bis „Bis“ (ohne Angabe bis zum nächsten Bescheid) werden im Verhältnis der Beträge aufgeteilt, wenn sie noch keine geprüfte Aufteilung haben.</span></span></span>
       <input name="von" value="{{ from|de }}" required data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
     <label>Bis <input name="bis" value="{{ to|de }}" data-datum placeholder="TT.MM.JJJJ" autocomplete="off"></label>
     <label><span>Gesamtbetrag<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Laut Bescheid, nur zur Kontrolle: Die Summen der Raten sollten ihn ergeben.</span></span></span>

@@ -39,6 +39,7 @@ async fn run() -> Result<()> {
     let state = web::AppState::new(&config)?;
     state.files.prepare().await?;
     migrate::migrate(&state.pool, "operating_costs", MIGRATIONS).await;
+    pages::refresh_estimates(&state).await;
     mail::spawn(state.clone());
     pages::resume_scans(state.clone());
     web::serve(&web::UI, config.port, pages::router(), state).await

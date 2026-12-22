@@ -35,6 +35,13 @@ const TEMPLATE_LIMIT: usize = 256 * 1024;
 
 pub use splits::resume as resume_scans;
 
+/// Rechnet veraltete Schätzungen neu. Ein Fehler hält den Service nicht auf.
+pub async fn refresh_estimates(state: &Shared) {
+    if let Err(error) = shares::refresh(state).await {
+        eprintln!("Aufteilungen nicht neu gerechnet: {error}");
+    }
+}
+
 pub fn router() -> Router<Shared> {
     let upload = || DefaultBodyLimit::max(UPLOAD_LIMIT + 64 * 1024);
     Router::new()

@@ -50,6 +50,19 @@ pub fn notice_for<'a>(cost: &CostRow, notices: &'a [SplitRow]) -> Option<&'a Spl
         .or_else(|| list().min_by_key(|n| (n.from, n.id)))
 }
 
+/// Der Bescheid, nach dem ein Beleg neu zu teilen ist: Seine Schätzung stammt aus einem früheren
+/// als dem, der zu seinem Beginn gilt. Er kam erst nach der Schätzung dazu.
+fn newer_notice<'a>(
+    cost: &CostRow,
+    found: &Known,
+    notices: &'a [SplitRow],
+) -> Option<&'a SplitRow> {
+    let current = notices
+        .iter()
+        .find(|n| found.is_estimate() && Some(n.id) == found.notice_id)?;
+    notice_for(cost, notices).filter(|n| n.from > current.from && n.covers(cost.from))
+}
+
 /// Teilt einen Beleg im Verhältnis der Beträge eines Bescheids, in Cent. Maßgeblich ist die
 /// Rate, die der Leistung zeitlich am nächsten liegt.
 pub fn proportional(cost: &CostRow, notice: &SplitRow) -> Vec<(i32, i64)> {
@@ -94,8 +107,9 @@ pub struct Applied {
 }
 
 /// Wendet einen gespeicherten Bescheid an: Belege über die Summe einer Rate übernehmen sie von
-/// selbst. Übrige Belege ohne Aufteilung, für die er gilt, und die schon nach ihm aufgeteilten
-/// bekommen eine eigene im Verhältnis der Beträge.
+/// selbst. Übrige Belege, für die er gilt, bekommen eine eigene im Verhältnis der Beträge, auch
+/// wenn sie bisher nach einem anderen Bescheid geschätzt waren. Die schon nach ihm aufgeteilten
+/// rechnet er neu, nach dem Bescheid, der jetzt für sie gilt.
 pub async fn apply(
     db: &impl GenericClient,
     property_id: i32,
@@ -113,13 +127,17 @@ pub async fn apply(
     let notices = model::splits(db, property_id).await?;
     let known = model::known_splits(db, property_id, &notices).await?;
     let mut applied = Applied::default();
-    let Some(notice) = notices.iter().find(|n| n.id == notice_id) else {
+    let Some(position_id) = notices
+        .iter()
+        .find(|n| n.id == notice_id)
+        .map(|n| n.position_id)
+    else {
         return Ok(applied);
     };
     for cost in model::costs(db, property_id)
         .await?
         .iter()
-        .filter(|c| c.position_id == notice.position_id)
+        .filter(|c| c.position_id == position_id)
     {
         let found = split::find(&cost.calc(), &known);
         if let Some(found) = found.filter(|k| !k.is_estimate()) {
@@ -127,20 +145,48 @@ pub async fn apply(
                 usize::from(found.cost_id.is_none() && found.notice_id == Some(notice_id));
             continue;
         }
-        let valid = cost.from >= notice.from
-            && notice.to.is_none_or(|to| cost.from <= to)
-            && notice_for(cost, &notices).is_some_and(|n| n.id == notice_id);
-        if (valid && found.is_none()) || earlier.contains(&cost.id) {
+        let Some(notice) = notice_for(cost, &notices) else {
+            continue;
+        };
+        if (notice.id == notice_id && notice.covers(cost.from)) || earlier.contains(&cost.id) {
             let shares = in_micro(&proportional(cost, notice));
-            model::save_cost_split(db, cost.id, Some(notice_id), &shares).await?;
+            model::save_cost_split(db, cost.id, Some(notice.id), &shares).await?;
             applied.proportional += 1;
         }
     }
     Ok(applied)
 }
 
-/// Bescheide aus einer Datei: teilt die Belege ohne Aufteilung nach dem Bescheid auf, der zu
-/// ihrem Beginn gilt, vor dem ersten nach dem ersten
+/// Beim Start: teilt Belege neu, deren Schätzung aus einem überholten Bescheid stammt
+pub async fn refresh(state: &Shared) -> Result<(), AppError> {
+    let mut db = state.db().await?;
+    let tx = db.transaction().await?;
+    let properties = tx
+        .query(
+            "SELECT DISTINCT p.property_id FROM operating_costs.splits s
+             JOIN operating_costs.positions p ON p.id = s.position_id WHERE s.confirmed",
+            &[],
+        )
+        .await?;
+    for row in &properties {
+        let property_id: i32 = row.get(0);
+        let notices = model::splits(&*tx, property_id).await?;
+        let known = model::known_splits(&*tx, property_id, &notices).await?;
+        for cost in &model::costs(&*tx, property_id).await? {
+            if let Some(found) = split::find(&cost.calc(), &known)
+                && let Some(notice) = newer_notice(cost, found, &notices)
+            {
+                let shares = in_micro(&proportional(cost, notice));
+                model::save_cost_split(&*tx, cost.id, Some(notice.id), &shares).await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Bescheide aus einer Datei: teilt die Belege ohne geprüfte Aufteilung nach dem Bescheid auf,
+/// der zu ihrem Beginn gilt, vor dem ersten nach dem ersten
 pub async fn apply_all(
     db: &impl GenericClient,
     property_id: i32,
@@ -151,7 +197,7 @@ pub async fn apply_all(
     for cost in &model::costs(db, property_id).await? {
         if let Some(notice) = notice_for(cost, &notices)
             && notice_ids.contains(&notice.id)
-            && split::find(&cost.calc(), &known).is_none()
+            && split::find(&cost.calc(), &known).is_none_or(Known::is_estimate)
         {
             let shares = in_micro(&proportional(cost, notice));
             model::save_cost_split(db, cost.id, Some(notice.id), &shares).await?;
@@ -477,6 +523,31 @@ mod tests {
         assert_eq!(id("2024-01-01"), Some(1));
         assert_eq!(id("2025-06-01"), Some(2));
         assert_eq!(id("2026-06-01"), Some(3));
+    }
+
+    #[test]
+    fn moves_estimates_to_a_notice_added_later() {
+        let list = [
+            notice(1, "2025-01-01", &[(None, 100)], &[("p10", &[100])]),
+            notice(2, "2026-01-01", &[(None, 100)], &[("p11", &[100])]),
+        ];
+        let estimate = |notice_id| Known {
+            group: 1,
+            amount: 66_371,
+            date: Date::parse("2026-10-01").unwrap(),
+            cost_id: Some(1),
+            notice_id,
+            shares: Vec::new(),
+        };
+        let newer = |from: &str, notice_id, list: &[SplitRow]| {
+            newer_notice(&cost(from, 66_371), &estimate(notice_id), list).map(|n| n.id)
+        };
+        assert_eq!(newer("2026-10-01", Some(1), &list), Some(2));
+        assert_eq!(newer("2026-10-01", Some(1), &list[..1]), None);
+        // schon nach dem richtigen, im früheren Zeitraum oder von Hand eingetragen
+        assert_eq!(newer("2026-10-01", Some(2), &list), None);
+        assert_eq!(newer("2025-10-01", Some(1), &list), None);
+        assert_eq!(newer("2026-10-01", None, &list), None);
     }
 
     #[test]
