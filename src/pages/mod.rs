@@ -20,12 +20,13 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use common::documents::FILE_LIMIT;
 use serde::Deserialize;
 
 use crate::{
     date::Date,
     exchange::{UPLOAD_LIMIT, iso_date},
-    parts, scan,
+    parts,
     session::encode,
     web::Shared,
 };
@@ -74,7 +75,7 @@ pub fn router(state: Shared) -> Router<Shared> {
         )
         .route(
             "/nebenkosten/positionen/{id}/bescheide",
-            post(splits::upload).layer(DefaultBodyLimit::max(scan::FILE_LIMIT + 64 * 1024)),
+            post(splits::upload).layer(DefaultBodyLimit::max(FILE_LIMIT + 64 * 1024)),
         )
         .route(
             "/nebenkosten/positionen/{id}/bescheide/neu",

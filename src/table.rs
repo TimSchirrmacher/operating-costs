@@ -8,17 +8,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{bescheid, date::Date, split};
+use common::{
+    reading::{last_amount, normalize, repair},
+    scan::{Cell, Passes, Reader, Scan},
+};
 
-/// Gelesenes Textstück mit seiner Lage, in Seitenbreiten
-#[derive(Clone, Debug)]
-pub struct Cell {
-    pub text: String,
-    /// Mitte
-    pub x: f32,
-    pub y: f32,
-    pub height: f32,
-}
+use crate::{bescheid, date::Date, split};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Column {
@@ -86,12 +81,41 @@ fn dates_in(row: &str) -> usize {
 }
 
 /// Lohnt es sich, die Seite Zelle für Zelle zu lesen?
-pub fn is_likely(rows: &[String]) -> bool {
+fn is_likely(rows: &[String]) -> bool {
     rows.iter().any(|row| dates_in(row) >= 2)
 }
 
+/// So werden Bescheide gelesen: Eine Tabelle der Fälligkeiten nutzt alle Durchläufe, bis ihre
+/// Summen aufgehen.
+pub fn reader() -> Reader {
+    Reader {
+        judge: bescheid::badness,
+        is_table: is_likely,
+        is_settled: |passes| best(passes).is_none_or(|table| table.consistent),
+    }
+}
+
+/// Die Tabelle eines gelesenen Bescheids
+pub fn of_scan(scan: &Scan) -> Option<Table> {
+    if scan.from_text {
+        from_text(&scan.rows)
+    } else {
+        best(&scan.passes)
+    }
+}
+
+/// Die erste Seite, deren Tabelle aufgeht, sonst die erste mit einer Tabelle
+fn best(passes: &Passes) -> Option<Table> {
+    let tables: Vec<Table> = passes.iter().filter_map(|pass| from_cells(pass)).collect();
+    tables
+        .iter()
+        .find(|table| table.consistent)
+        .or(tables.first())
+        .cloned()
+}
+
 fn is_sum(label: &str) -> bool {
-    let text: String = bescheid::normalize(label).into_iter().collect();
+    let text: String = normalize(label).into_iter().collect();
     ["summe", "gesamt", "zuzahlen"]
         .iter()
         .any(|word| text.starts_with(word))
@@ -545,7 +569,7 @@ pub fn from_cells(passes: &[Vec<Cell>]) -> Option<Table> {
             .flat_map(|c| c.text.split_whitespace())
             .filter(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 2)
             .collect();
-        bescheid::repair(&words.join(" "))
+        repair(&words.join(" "))
     };
     let mut names: Vec<(f32, String)> = names
         .iter()
@@ -792,7 +816,7 @@ pub fn from_list(rows: &[String], total: i64) -> Option<Table> {
         let (Some(due), None) = (dates.next(), dates.next()) else {
             continue;
         };
-        let Some(amount) = bescheid::last_amount(row).filter(|amount| *amount > 0) else {
+        let Some(amount) = last_amount(row).filter(|amount| *amount > 0) else {
             continue;
         };
         columns.push(Column {
@@ -852,6 +876,22 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    /// Liest eine Datei, etwa zum Prüfen von Änderungen an der Erkennung:
+    /// `BILD=foto.jpg cargo test liest_datei -- --ignored --nocapture`
+    #[test]
+    #[ignore = "braucht eine Datei"]
+    fn liest_datei() {
+        let bytes = std::fs::read(std::env::var("BILD").unwrap()).unwrap();
+        let start = std::time::Instant::now();
+        let scan = common::scan::scan(&bytes, reader(), &|_, _| {}).unwrap();
+        println!(
+            "{}\n{:#?}\n{:?}",
+            scan.rows.join("\n"),
+            of_scan(&scan),
+            start.elapsed()
+        );
     }
 
     #[test]

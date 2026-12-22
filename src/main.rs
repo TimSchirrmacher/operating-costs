@@ -7,7 +7,6 @@ mod model;
 mod pages;
 mod parts;
 mod period;
-mod scan;
 mod split;
 mod statement;
 mod table;

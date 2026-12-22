@@ -7,24 +7,15 @@ description = "Weboberfläche unter /nebenkosten/: Betriebskostenabrechnung mit 
 [dependencies]
 anyhow = "1"
 askama = "0.14"
-common = { path = "../immobilien-stack/common", features = ["letters"] }
+common = { path = "../immobilien-stack/common", features = ["letters", "scan"] }
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "multipart", "query", "tokio"] }
 deadpool-postgres = "0.15"
-# Bilder lesen (Fotos von Bescheiden) und Vorschaubilder schreiben
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-# PDF lesen: Text und eingebettete Bilder gescannter Bescheide
-lopdf = { version = "0.48", default-features = false }
-# Texterkennung in reinem Rust, Modelle in modelle/
-ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
-rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
-# Rechtecke der erkannten Wörter
-rten-imageproc = "0.28"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "signal", "time"] }
 tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 
-# Die Texterkennung ist mit opt-level "s" deutlich langsamer
+# Die Texterkennung in common ist mit opt-level "s" deutlich langsamer
 [profile.release.package.ocrs]
 opt-level = 3
 [profile.release.package.rten]

@@ -22,8 +22,6 @@
 .chip.late { background: var(--late); }
 td input, td select { width: 100%; min-width: 80px; }
 input.amount { text-align: right; font-variant-numeric: tabular-nums; }
-.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-@media (max-width: 960px) { .split { grid-template-columns: 1fr; } }
 h1 small, h2 small { font-weight: 400; font-size: 13px; color: var(--muted); }
 .panel h2:first-child { margin-top: 0; }
 .panel details > summary { cursor: pointer; font-weight: 600; margin-top: 12px; }
@@ -57,10 +55,7 @@ label.toggle-chip input { margin: 0; }
 .sticky-actions { position: sticky; bottom: 0; z-index: 1; }
 .linked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 /* Bescheid: Bild links, Komponenten rechts */
-.scan-split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
 .scan-split.many { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-.scan-view { position: sticky; top: 12px; display: grid; gap: 8px; }
-.scan-view img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
 form.scan-form { max-width: none; }
 td.amount-cell { width: 120px; }
 table.shares { width: auto; }
@@ -72,8 +67,4 @@ table.shares input { width: 100%; min-width: 92px; }
 td.sub { padding-left: 28px; }
 @media (max-width: 960px) {
     .scan-split, .scan-split.many { grid-template-columns: minmax(0, 1fr); }
-    .scan-view { position: static; }
 }
-/* Bescheid wird gelesen */
-.scan-progress { display: grid; gap: 10px; justify-items: center; padding: 48px 16px; text-align: center; }
-.scan-progress progress { width: min(360px, 100%); height: 8px; accent-color: var(--accent); }

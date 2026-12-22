@@ -1,11 +1,15 @@
-//! Bescheide verstehen: aus den gelesenen Zeilen (src/scan.rs) die Komponenten mit Betrag,
+//! Bescheide verstehen: aus den gelesenen Zeilen (`common::scan`) die Komponenten mit Betrag,
 //! den Gesamtbetrag, den Zeitraum und den Titel. Für Bescheide über Grundbesitzabgaben und
 //! ähnliche Sammelrechnungen mit einer Zeile je Komponente und dem Jahresbetrag in der
 //! letzten Spalte.
 //!
-//! Die Texterkennung kennt keine Umlaute, kein ß und kein €; Kommas liest sie oft als Punkt
-//! oder lässt sie weg ("362.15E", "36215E", "386 40 E"). Komponenten werden daher unscharf an
-//! Stichwörtern erkannt, ein "?" steht für ein unbekanntes Zeichen.
+//! Komponenten werden wegen der Lesefehler unscharf an Stichwörtern erkannt, siehe
+//! `common::reading`.
+
+use common::reading::{
+    amount_token, contains_fuzzy, fuzzy_errors, is_currency, is_noise, normalize, repair, tokens,
+    trailing_amount,
+};
 
 use crate::date::Date;
 
@@ -63,51 +67,6 @@ pub static TOPICS: &[Topic] = &[
     },
 ];
 
-/// Kleinbuchstaben ohne Umlaute, nur Buchstaben, Ziffern und "?"
-pub fn normalize(text: &str) -> Vec<char> {
-    let mut chars = Vec::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
-        match c {
-            'ä' => chars.push('a'),
-            'ö' => chars.push('o'),
-            'ü' => chars.push('u'),
-            'ß' => chars.extend(['s', 's']),
-            c if c.is_ascii_alphanumeric() || c == '?' => chars.push(c),
-            _ => {}
-        }
-    }
-    chars
-}
-
-/// Fehler, mit denen `keyword` bestenfalls in `text` vorkommt, wenn es höchstens so viele
-/// sind, wie seine Länge zulässt. "?" im Text passt auf jedes Zeichen.
-fn fuzzy_errors(text: &[char], keyword: &str) -> Option<usize> {
-    let pattern: Vec<char> = keyword.chars().collect();
-    let tolerance = match pattern.len() {
-        0..=4 => 0,
-        5..=8 => 1,
-        _ => 2,
-    };
-    // Spalte j: kleinste Zahl von Fehlern, mit der das Muster bis i an Stelle j endet
-    let mut previous: Vec<usize> = vec![0; text.len() + 1];
-    for (i, p) in pattern.iter().enumerate() {
-        let mut current = vec![i + 1; text.len() + 1];
-        for (j, t) in text.iter().enumerate() {
-            let substitute = previous[j] + usize::from(t != p && *t != '?');
-            current[j + 1] = substitute.min(previous[j + 1] + 1).min(current[j] + 1);
-        }
-        previous = current;
-    }
-    previous
-        .into_iter()
-        .min()
-        .filter(|errors| *errors <= tolerance)
-}
-
-fn contains_fuzzy(text: &[char], keyword: &str) -> bool {
-    fuzzy_errors(text, keyword).is_some()
-}
-
 /// Die Art, deren Stichwort am besten passt; bei gleich guten das längere Stichwort
 pub fn topic_of(text: &str) -> Option<&'static Topic> {
     best_topic(text).map(|(_, topic)| topic)
@@ -116,11 +75,6 @@ pub fn topic_of(text: &str) -> Option<&'static Topic> {
 /// Lesefehler im Stichwort der Bezeichnung, `None` ohne Stichwort
 pub fn errors(text: &str) -> Option<usize> {
     best_topic(text).map(|(errors, _)| errors)
-}
-
-/// Betrag am Ende einer Zeile
-pub fn last_amount(row: &str) -> Option<i64> {
-    trailing_amount(&tokens(row)).map(|(amount, _)| amount)
 }
 
 fn best_topic(text: &str) -> Option<(usize, &'static Topic)> {
@@ -140,167 +94,6 @@ fn best_topic(text: &str) -> Option<(usize, &'static Topic)> {
         })
         .min_by_key(|(rank, _)| *rank)
         .map(|((errors, _), topic)| (errors, topic))
-}
-
-/// Wörter, in denen die Texterkennung den Umlaut oder das ß nicht kennt
-const REPAIRS: &[(&str, &str)] = &[
-    ("?ber", "über"),
-    ("f?r", "für"),
-    // auch ohne den Buchstaben davor: "Schmutzwassereb?hr", "Beh?lte"
-    ("b?hr", "bühr"),
-    ("h?lte", "hälte"),
-    ("stra?e", "straße"),
-    ("m?ll", "müll"),
-    ("f?llig", "fällig"),
-    ("eigent?m", "eigentüm"),
-    ("gem??", "gemäß"),
-    ("zust?ndig", "zuständig"),
-    ("gr??e", "größe"),
-    ("grundst?ck", "grundstück"),
-    ("gl?ubiger", "gläubiger"),
-    ("j?hrlich", "jährlich"),
-];
-
-/// Setzt Umlaute und ß in bekannte Wörter ein: "Beh?lter" → "Behälter"
-pub fn repair(text: &str) -> String {
-    let mut text = text.to_owned();
-    for (pattern, replacement) in REPAIRS {
-        let mut start = 0;
-        while let Some(found) = text[start..]
-            .to_lowercase()
-            .find(pattern)
-            .map(|index| index + start)
-        {
-            let original = &text[found..found + pattern.len()];
-            let upper = original.chars().next().is_some_and(char::is_uppercase);
-            let mut fixed = (*replacement).to_owned();
-            if upper {
-                fixed = fixed
-                    .chars()
-                    .next()
-                    .map(|c| c.to_uppercase().chain(fixed.chars().skip(1)).collect())
-                    .unwrap_or(fixed);
-            }
-            text.replace_range(found..found + pattern.len(), &fixed);
-            start = found + fixed.len();
-        }
-    }
-    text
-}
-
-fn is_currency(token: &str) -> bool {
-    matches!(
-        token,
-        "€" | "E" | "e" | "C" | "c" | "EUR" | "Eur" | "Euro" | "EURO"
-    )
-}
-
-fn is_noise(token: &str) -> bool {
-    token.chars().all(|c| !c.is_alphanumeric())
-}
-
-/// Betrag aus einem Wort am Ende einer Zeile. Ohne Komma oder Punkt nur mit Währung: die
-/// Texterkennung lässt das Komma manchmal weg ("36215E" sind 362,15 €), eine Menge wie "215"
-/// soll aber nicht als Betrag gelten.
-fn amount_token(token: &str, currency_after: bool) -> Option<i64> {
-    let start = token.find(|c: char| c.is_ascii_digit())?;
-    let mut text = &token[start..];
-    let mut currency = currency_after;
-    loop {
-        let trimmed = text.trim_end_matches(['€', 'E', 'e', 'C', 'c']);
-        if trimmed.len() != text.len() {
-            currency = true;
-        }
-        let trimmed = trimmed.trim_end_matches(['.', ',', ')', '|', ':', ';', '\'']);
-        if trimmed.len() == text.len() {
-            break;
-        }
-        text = trimmed;
-    }
-    if text.is_empty()
-        || !text
-            .chars()
-            .all(|c| c.is_ascii_digit() || ".,'".contains(c))
-    {
-        return None;
-    }
-    let digits = |part: &str| -> Option<i64> {
-        let digits: String = part.chars().filter(char::is_ascii_digit).collect();
-        if digits.is_empty() || digits.len() > 9 {
-            return None;
-        }
-        digits.parse().ok()
-    };
-    match text.rfind(['.', ',', '\'']) {
-        Some(index) => {
-            let (whole, fraction) = (&text[..index], &text[index + 1..]);
-            match fraction.len() {
-                2 => Some(digits(whole).unwrap_or(0) * 100 + digits(fraction)?),
-                3 if currency => Some(digits(text)? * 100),
-                _ => None,
-            }
-        }
-        None if currency && text.len() >= 3 => digits(text),
-        None => None,
-    }
-}
-
-/// Betrag in der letzten Spalte einer Zeile, `None`, wenn die Zeile nicht auf einen Betrag
-/// endet
-fn trailing_amount(tokens: &[&str]) -> Option<(i64, usize)> {
-    let mut end = tokens.len();
-    let mut currency = false;
-    while end > 0 {
-        let token = tokens[end - 1];
-        if is_currency(token) {
-            currency = true;
-            end -= 1;
-            continue;
-        }
-        if is_noise(token) {
-            end -= 1;
-            continue;
-        }
-        // "386 40 E": Komma als Lücke gelesen
-        if currency && end >= 2 && token.len() == 2 && token.chars().all(|c| c.is_ascii_digit()) {
-            let previous = tokens[end - 2];
-            let euros = previous.trim_start_matches(|c: char| !c.is_ascii_digit());
-            if !euros.is_empty()
-                && euros.len() <= 5
-                && euros.chars().all(|c| c.is_ascii_digit() || c == '.')
-                && let Some(euros) = amount_token(&format!("{euros},00"), false)
-            {
-                return Some((euros + token.parse::<i64>().ok()?, end - 2));
-            }
-        }
-        return amount_token(token, currency).map(|amount| (amount, end - 1));
-    }
-    None
-}
-
-/// Wörter einer Zeile. Zusammengeklebte Spalten trennt das Euro-Zeichen zwischen Ziffern:
-/// "0.00E237.20E" sind "0.00E" und "237.20E".
-fn tokens(row: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    for word in row.split_whitespace() {
-        let mut start = 0;
-        let chars: Vec<(usize, char)> = word.char_indices().collect();
-        for window in chars.windows(3) {
-            let [(_, before), (at, currency), (_, after)] = window else {
-                continue;
-            };
-            if matches!(currency, 'E' | '€')
-                && (before.is_ascii_digit() || *before == '.')
-                && after.is_ascii_digit()
-            {
-                let end = at + currency.len_utf8();
-                tokens.push(&word[start..end]);
-                start = end;
-            }
-        }
-        tokens.push(&word[start..]);
-    }
-    tokens
 }
 
 /// Beträge in den Spalten einer Zeile, Nullen ("000", "00 E") eingeschlossen

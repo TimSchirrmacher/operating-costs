@@ -13,8 +13,12 @@ use askama::Template;
 use axum::{
     Form,
     extract::{Multipart, Path, Query, State},
-    http::header,
     response::{IntoResponse, Redirect},
+};
+use common::{
+    documents::{self, Kind, Upload},
+    reading::normalize,
+    scan,
 };
 use tokio_postgres::GenericClient;
 
@@ -29,7 +33,6 @@ use crate::{
     format::{amount_input, euro},
     formula,
     model::{self, Component, Content, Installment, PositionRow, Property, SplitRow},
-    scan::{self, Kind},
     split,
     table::{self, Table},
     web::{AppError, BESCHEIDE, PageResult, Shared, render},
@@ -241,7 +244,7 @@ fn suggest(
     previous: &[&Component],
 ) -> String {
     let key = |text: &str| -> String {
-        bescheid::normalize(text)
+        normalize(text)
             .into_iter()
             .filter(char::is_ascii_alphabetic)
             .collect()
@@ -613,21 +616,20 @@ pub async fn upload(
     mut multipart: Multipart,
 ) -> PageResult {
     let back = format!("{BASE}/positionen/{position_id}");
-    let mut upload: Option<(String, Vec<u8>)> = None;
+    let mut upload = Ok(None);
     while let Some(part) = multipart.next_field().await? {
         if part.name() == Some("datei") {
-            let name = part.file_name().unwrap_or_default().to_owned();
-            upload = Some((name, part.bytes().await?.to_vec()));
+            upload = documents::read_upload(part).await?;
         }
     }
-    let Some((file_name, bytes)) = upload.filter(|(_, bytes)| !bytes.is_empty()) else {
-        return Ok(redirect_with(&back, "Bitte eine Datei auswählen."));
-    };
-    if bytes.len() > scan::FILE_LIMIT {
-        return Ok(redirect_with(&back, "Die Datei ist größer als 25 MB."));
-    }
-    let Some(kind) = Kind::detect(&bytes) else {
-        return Ok(redirect_with(&back, scan::UNSUPPORTED));
+    let Upload {
+        name: file_name,
+        kind,
+        bytes,
+    } = match upload {
+        Ok(Some(upload)) => upload,
+        Ok(None) => return Ok(redirect_with(&back, "Bitte eine Datei auswählen.")),
+        Err(message) => return Ok(redirect_with(&back, &message)),
     };
     let db = state.db().await?;
     let group = match group_for_upload(&**db, position_id).await? {
@@ -651,7 +653,7 @@ pub async fn upload(
                 &group.id,
                 &title,
                 &format!("{}-01-01", today.year),
-                &file_name.chars().take(200).collect::<String>(),
+                &file_name,
             ],
         )
         .await?
@@ -796,7 +798,7 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
             *entry = (done, steps);
         }
     });
-    let scanned = match scan::read(bytes, bescheid::badness, report).await {
+    let scanned = match scan::read(bytes, table::reader(), report).await {
         Ok(scanned) => scanned,
         Err(message) => {
             return Ok(format!(
@@ -813,9 +815,8 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
         None => String::new(),
     };
     let mut reading = bescheid::read(&scanned.rows);
-    let table = scanned
-        .table
-        .or_else(|| table::from_list(&scanned.rows, reading.total?));
+    let table =
+        table::of_scan(&scanned).or_else(|| table::from_list(&scanned.rows, reading.total?));
     // Der Bescheid gilt für das Jahr seiner Fälligkeiten
     let year = table
         .iter()
@@ -856,7 +857,7 @@ async fn recognize(state: &Shared, id: i32, bytes: Vec<u8>) -> Result<String, Ap
         ],
     )
     .await?;
-    let source = if scanned.source == "pdf" {
+    let source = if scanned.from_text {
         "Aus dem Text der PDF"
     } else {
         "Texterkennung"
@@ -1339,36 +1340,14 @@ async fn file_response(state: &Shared, id: i32, preview: bool) -> PageResult {
         .read_file(name)
         .await?
         .ok_or(AppError::NotFound)?;
-    let kind = name
-        .rsplit_once('.')
-        .and_then(|(_, extension)| Kind::from_extension(extension))
-        .unwrap_or(Kind::Pdf);
-    let download: String = split
-        .file_name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || "-_. ".contains(*c))
-        .collect();
-    let download = if download.trim().is_empty() || preview {
-        name.rsplit('/').next().unwrap_or("bescheid").to_owned()
-    } else {
-        download
-    };
-    Ok((
-        [
-            (header::CONTENT_TYPE, kind.content_type().to_owned()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("inline; filename=\"{download}\""),
-            ),
-            // Der PDF-Viewer des Browsers braucht mehr als die strenge Vorgabe der Seiten
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "frame-ancestors 'none'".to_owned(),
-            ),
-        ],
+    let fallback = name.rsplit('/').next().unwrap_or("bescheid");
+    let file_name = if preview { "" } else { &split.file_name };
+    Ok(documents::inline(
+        file_name,
+        fallback,
+        Kind::of_file(name),
         content,
-    )
-        .into_response())
+    ))
 }
 
 pub async fn file(State(state): State<Shared>, Path(id): Path<i32>) -> PageResult {
