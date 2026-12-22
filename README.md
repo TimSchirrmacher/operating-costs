@@ -137,6 +137,12 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.17.0 (2026-12-22)
+
+- Tabellen der Fälligkeiten in Bescheiden: jeder Termin wird eine Rate mit ihren Beträgen, verlesene Ziffern gleicht der Service über die Summen ab
+- Listen der Fälligkeiten ohne Aufteilung teilen die Jahresbeträge auf die Raten; „Gilt ab“ folgt dem Jahr der Termine
+- Verlesenes „Niederschlagswasser“ gilt nicht mehr als Schmutzwasser
+
 ### 0.16.0 (2026-12-22)
 
 - Sammelpositionen werden je Beleg aufgeteilt: Die Seite eines Belegs führt alle Unterpositionen und nur diese mit ihrem Betrag auf
