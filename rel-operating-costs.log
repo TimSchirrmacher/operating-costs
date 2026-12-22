@@ -1,0 +1,203 @@
+==> Format, Lints und Tests (podman)
+[1/3] STEP 1/3: FROM docker.io/library/rust:1.100-alpine3.25 AS tools
+[1/3] STEP 2/3: RUN rustup component add rustfmt clippy
+--> Using cache a8eb0728400d609fe37f842ef3b353d226cce80b89f19d45b289d4f3dbf44cc9
+--> a8eb0728400d
+[1/3] STEP 3/3: RUN --mount=type=cache,target=/usr/local/cargo/registry     cargo install cargo-audit cargo-auditable --locked
+--> Using cache b576c37caed260a3558b85faab81249d4fdffc4624e5b658f20031963d15017d
+--> b576c37caed2
+[2/3] STEP 1/10: FROM b576c37caed260a3558b85faab81249d4fdffc4624e5b658f20031963d15017d AS source
+[2/3] STEP 2/10: WORKDIR /src
+--> Using cache 3d2d577eab227cf55c397c54db80e5ffb58282d86639f32efee2ea66a9ce24c5
+--> 3d2d577eab22
+[2/3] STEP 3/10: ENV CARGO_TARGET_DIR=/target
+--> Using cache 5a72f4abd66a150857569e75b19943ca310363fc74620d6613f937c66aeae14f
+--> 5a72f4abd66a
+[2/3] STEP 4/10: COPY Cargo.toml Cargo.lock ./
+--> Using cache 0fe7c26d1920adb9f6b73eadf972fe339c1004f96c0d31f3e3a7cbb9fe576d69
+--> 0fe7c26d1920
+[2/3] STEP 5/10: COPY templates ./templates
+--> Using cache b581cf8de365e45933dc114bb40ceea2932f61cc6b3883ff44f4f449bae8f013
+--> b581cf8de365
+[2/3] STEP 6/10: COPY static ./static
+--> 8d54a07bb0de
+[2/3] STEP 7/10: COPY migrations ./migrations
+--> 1a58cb4a60e9
+[2/3] STEP 8/10: COPY vorlagen ./vorlagen
+--> 94b07625ff25
+[2/3] STEP 9/10: COPY modelle ./modelle
+--> 193ebad8864e
+[2/3] STEP 10/10: COPY src ./src
+--> 72d8ab9dce4c
+[3/3] STEP 1/2: FROM 72d8ab9dce4c4b8674579fd1299e844363b1623638fdd6b9721d1b1aa52df23c AS check
+[3/3] STEP 2/2: RUN --mount=type=cache,target=/usr/local/cargo/registry     --mount=type=cache,target=/target     touch src/main.rs     && cargo fmt --check     && cargo clippy --locked --all-targets -- -D warnings     && cargo test --locked     && cargo audit
+    Checking operating-costs v0.0.0 (/src)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.78s
+   Compiling operating-costs v0.0.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.31s
+     Running unittests src/main.rs (/target/debug/build/operating-costs/0126417aadb3747e/out/operating_costs-0126417aadb3747e)
+
+running 63 tests
+test builder::tests::reads_responses ... ok
+test bescheid::tests::repairs_umlauts ... ok
+test calc::tests::prorates_and_finds_gaps ... ok
+test calc::tests::estimates_meter_values_and_handles_replacement ... ok
+test bundle::tests::reads_numbers_and_text ... ok
+test bundle::tests::matches_names_and_writes_schedules ... ok
+test bundle::tests::merges_settings_and_keys ... ok
+test bescheid::tests::reads_amounts_as_the_ocr_writes_them ... ok
+test calc::tests::reports_what_is_missing ... ok
+test date::tests::calculates ... ok
+test date::tests::parses_and_formats ... ok
+test exchange::tests::converts_dates ... ok
+test exchange::tests::json_keeps_column_order ... ok
+test exchange::tests::money_in_json_is_a_number ... ok
+test calc::tests::splits_by_time_and_leaves_vacancy_to_the_landlord ... ok
+test exchange::tests::writes_excel_friendly_csv ... ok
+test exchange::tests::reads_json ... ok
+test filters::tests::shows_dates_and_months_in_german ... ok
+test format::tests::formats_amounts ... ok
+test format::tests::parses_amounts ... ok
+test exchange::tests::reads_csv_from_excel ... ok
+test mail::tests::drafts_statement_mail ... ok
+test mail::tests::failure_is_not_sent ... ok
+test bundle::tests::exports_groups_and_notices ... ok
+test formula::tests::evaluates_like_a_spreadsheet ... ok
+test mail::tests::later_success_clears_failure ... ok
+test calc::tests::reproduces_the_spreadsheet_with_tenancies_of_the_statement ... ok
+test mail::tests::parses_addresses ... ok
+test calc::tests::reproduces_the_spreadsheet ... ok
+test mail::tests::summarizes_last_sending_day ... ok
+test model::billing_tests::standard_periods ... ok
+test pages::mapping::tests::reads_several_positions_per_category ... ok
+test pages::mapping::tests::rejects_foreign_positions_and_categories ... ok
+test pages::mapping::tests::splits_categories_by_property_and_keeps_missing_links ... ok
+test pages::tests::reads_dates_from_forms ... ok
+test period::tests::monthly_payments_follow_each_other ... ok
+test period::tests::names_the_payee_by_its_first_word ... ok
+test period::tests::two_insurances_keep_their_own_years ... ok
+test period::tests::without_a_chain_the_period_of_the_booking ... ok
+test scan::tests::detects_file_kinds ... ok
+test scan::tests::joins_columns_of_a_tilted_page ... ok
+test session::tests::encodes_paths ... ok
+test split::tests::reports_groups_without_a_notice ... ok
+test split::tests::parts_add_up_exactly ... ok
+test split::tests::a_notice_applies_until_the_next_one ... ok
+test session::tests::checks_signature_purpose_and_expiry ... ok
+test split::tests::splits_installments_by_the_notice ... ok
+test bescheid::tests::reads_text_of_a_pdf ... ok
+test store::tests::names_files ... ok
+test statement::tests::manual_adjustment_and_errors ... ok
+test tex::tests::escapes_latex ... ok
+test web::tests::extracts_paths ... ok
+test web::tests::public_paths ... ok
+test statement::tests::reports_groups_without_a_notice ... ok
+test tex::tests::filters_follow_language_of_letter ... ok
+test tex::tests::renders_with_custom_syntax_and_filters ... ok
+test statement::tests::splits_a_group_by_its_notice ... ok
+test bescheid::tests::matches_keywords_despite_ocr_errors ... ok
+test statement::tests::prepares_letters_from_sample_data ... ok
+test bescheid::tests::reads_a_notice_on_municipal_charges ... ok
+test pages::splits::tests::suggests_sub_positions ... ok
+test statement::tests::renders_the_builtin_templates ... ok
+test statement::tests::renders_letters_stored_by_older_versions ... ok
+
+test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+    Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
+      Loaded 1683 security advisories (from /usr/local/cargo/advisory-db)
+    Updating crates.io index
+    Scanning Cargo.lock for vulnerabilities (196 crate dependencies)
+Crate:     basic-toml
+Version:   0.1.10
+Warning:   unmaintained
+Title:     `basic-toml` is unmaintained
+Date:      2026-09-26
+ID:        RUSTSEC-2026-0374
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0374
+Solution:  No fixed upgrade is available!
+
+warning: 1 allowed warning found
+[3/3] COMMIT localhost/operating-costs:check
+--> a18cbe6043e8
+Successfully tagged localhost/operating-costs:check
+a18cbe6043e86ada945a2c63368fef2f4b27646986d3f520edf8e32d5bd24c89
+==> Image registry.vmtim.uk/operating-costs:0.13.2
+[1/5] STEP 1/3: FROM docker.io/library/rust:1.100-alpine3.25 AS tools
+[1/5] STEP 2/3: RUN rustup component add rustfmt clippy
+--> Using cache a8eb0728400d609fe37f842ef3b353d226cce80b89f19d45b289d4f3dbf44cc9
+--> a8eb0728400d
+[1/5] STEP 3/3: RUN --mount=type=cache,target=/usr/local/cargo/registry     cargo install cargo-audit cargo-auditable --locked
+--> Using cache b576c37caed260a3558b85faab81249d4fdffc4624e5b658f20031963d15017d
+--> b576c37caed2
+[2/5] STEP 1/10: FROM b576c37caed260a3558b85faab81249d4fdffc4624e5b658f20031963d15017d AS source
+[2/5] STEP 2/10: WORKDIR /src
+--> Using cache 3d2d577eab227cf55c397c54db80e5ffb58282d86639f32efee2ea66a9ce24c5
+--> 3d2d577eab22
+[2/5] STEP 3/10: ENV CARGO_TARGET_DIR=/target
+--> Using cache 5a72f4abd66a150857569e75b19943ca310363fc74620d6613f937c66aeae14f
+--> 5a72f4abd66a
+[2/5] STEP 4/10: COPY Cargo.toml Cargo.lock ./
+--> Using cache 0fe7c26d1920adb9f6b73eadf972fe339c1004f96c0d31f3e3a7cbb9fe576d69
+--> 0fe7c26d1920
+[2/5] STEP 5/10: COPY templates ./templates
+--> Using cache b581cf8de365e45933dc114bb40ceea2932f61cc6b3883ff44f4f449bae8f013
+--> b581cf8de365
+[2/5] STEP 6/10: COPY static ./static
+--> Using cache 8d54a07bb0ded8179f0aa87d69e3b4828e515b5c54d29c63bdebaaa2dffe393b
+--> 8d54a07bb0de
+[2/5] STEP 7/10: COPY migrations ./migrations
+--> Using cache 1a58cb4a60e9f2be1c7ea5e1eaac330ec34b07e557e1346424ff9ac0b8e704f3
+--> 1a58cb4a60e9
+[2/5] STEP 8/10: COPY vorlagen ./vorlagen
+--> Using cache 94b07625ff2559b106ae12ca09f833224a4f20147f0b324f17bda8851d1c8649
+--> 94b07625ff25
+[2/5] STEP 9/10: COPY modelle ./modelle
+--> Using cache 193ebad8864eb7ddc38cc7550336b9e99cb7df1dfcf16f29f16e012714d1c9cc
+--> 193ebad8864e
+[2/5] STEP 10/10: COPY src ./src
+--> Using cache 72d8ab9dce4c4b8674579fd1299e844363b1623638fdd6b9721d1b1aa52df23c
+--> 72d8ab9dce4c
+[4/5] STEP 1/2: FROM 72d8ab9dce4c4b8674579fd1299e844363b1623638fdd6b9721d1b1aa52df23c AS build
+[4/5] STEP 2/2: RUN --mount=type=cache,target=/usr/local/cargo/registry     --mount=type=cache,target=/target     touch src/main.rs     && cargo auditable build --release --locked     && cp /target/release/operating-costs /operating-costs     && mkdir /data
+    Blocking waiting for file lock on build directory
+   Compiling operating-costs v0.0.0 (/src)
+    Finished `release` profile [optimized] target(s) in 1m 46s
+--> 93beeb853fe2
+[5/5] STEP 1/9: FROM scratch AS runtime
+[5/5] STEP 2/9: LABEL org.opencontainers.image.title="operating-costs"       org.opencontainers.image.description="Weboberfläche unter /nebenkosten/: Betriebskostenabrechnung mit Belegen, Zählerständen und Umlageschlüsseln. Liest Bescheide (PDF oder Foto) per Texterkennung und teilt Sammelpositionen auf. Schreiben aus LaTeX-Vorlagen, gebaut vom Service latex-builder, abgelegt im Volume /data. Trägt neue Vorauszahlungen in die Eingangskontrolle ein. Teil von immobilien-stack."       org.opencontainers.image.source="https://github.com/TimSchirrmacher/operating-costs"       org.opencontainers.image.url="https://github.com/TimSchirrmacher/operating-costs#readme"       org.opencontainers.image.documentation="https://github.com/TimSchirrmacher/operating-costs#readme"       org.opencontainers.image.vendor="Tim Schirrmacher"
+--> Using cache 8c6310121579292f4125a3723405449040f79c93781604df13406eee827743b2
+--> 8c6310121579
+[5/5] STEP 3/9: COPY --from=build /operating-costs /operating-costs
+--> c02e1df2be85
+[5/5] STEP 4/9: COPY --from=build --chown=65532:65532 /data /data
+--> cf9732edab0a
+[5/5] STEP 5/9: USER 65532:65532
+--> d904814b56ea
+[5/5] STEP 6/9: EXPOSE 8080
+--> 8ec2157b9880
+[5/5] STEP 7/9: ENTRYPOINT ["/operating-costs"]
+--> f69bd8a25d35
+[5/5] STEP 8/9: CMD ["run"]
+--> c0196effce40
+[5/5] STEP 9/9: LABEL "org.opencontainers.image.version"="0.13.2" "org.opencontainers.image.revision"="958ede10d37b72ee6370982bc4d4c02e752d9661-dirty" "org.opencontainers.image.created"="2026-12-22T12:40:25Z"
+[5/5] COMMIT registry.vmtim.uk/operating-costs:0.13.2
+--> 0441e5c6e259
+Successfully tagged registry.vmtim.uk/operating-costs:latest
+Successfully tagged registry.vmtim.uk/operating-costs:0.13.2
+0441e5c6e25989c7d5d385c6c33a34eb5e6253999c85a1da2d411b8331423faf
+==> Push
+Getting image source signatures
+Copying blob sha256:b3161be8d36e1529de342add4a1834e1de06536f68b9e2abcbfe1ab4bbbe9663
+Copying blob sha256:406919501b01192efc5b07aabb7a9146f080189ece99823c0658ce761efd05c9
+Copying config sha256:0441e5c6e25989c7d5d385c6c33a34eb5e6253999c85a1da2d411b8331423faf
+Writing manifest to image destination
+Getting image source signatures
+Copying blob sha256:b3161be8d36e1529de342add4a1834e1de06536f68b9e2abcbfe1ab4bbbe9663
+Copying blob sha256:406919501b01192efc5b07aabb7a9146f080189ece99823c0658ce761efd05c9
+Copying config sha256:0441e5c6e25989c7d5d385c6c33a34eb5e6253999c85a1da2d411b8331423faf
+Writing manifest to image destination
+==> Signieren registry.vmtim.uk/operating-costs@sha256:d72a2b477b39ae228161aa2c92373f1955dfd525fd398a9f67a8ad1ddd1a0c06
+Pushing signature to: registry.vmtim.uk/operating-costs
+Uploading signature for [registry.vmtim.uk/operating-costs@sha256:d72a2b477b39ae228161aa2c92373f1955dfd525fd398a9f67a8ad1ddd1a0c06] to [registry.vmtim.uk/operating-costs@sha256:5f3909fdfca039d5befe3f9d43423e739f1ca6156bec6a4e3a4df31ac225e790] with config.mediaType [application/vnd.dev.cosign.artifact.sig.v1+json] layers[0].mediaType [application/vnd.dev.cosign.simplesigning.v1+json].
+==> Fertig: registry.vmtim.uk/operating-costs:0.13.2 (20 MB), auch als :latest, signiert
