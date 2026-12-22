@@ -135,6 +135,10 @@ Das Skript prüft Format, Lints, Tests und bekannte Sicherheitslücken der Abhä
 
 ## Changelog
 
+### 0.13.0 (2026-12-22)
+
+- Teile aus dem Service receipts werden nicht mehr vorgeschlagen, schon gebuchte bleiben; Menüpunkt „Belege“ entfällt
+
 ### 0.12.0 (2026-12-19)
 
 - Abrechnung per Mail senden: PDF als Anhang über mail, Empfänger aus dem Mietvertrag, Betreff und Text änderbar; „per Mail verschickt am … an …“ beim Schreiben und in der Mieterliste, Fehler sichtbar
