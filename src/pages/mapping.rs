@@ -69,7 +69,7 @@ fn row(category: &Category, positions: &[PositionRow], detail: String) -> Catego
 fn detail(category: &Category, with_purpose: bool) -> String {
     let mut parts = Vec::new();
     if with_purpose {
-        parts.push(category.purpose_label().to_owned());
+        parts.push(category.purpose_name.clone());
     }
     if let Some(t) = category.cost_type {
         parts.push(model::cost_type_label(Some(t)));
@@ -101,6 +101,7 @@ fn rows(
                 property: String::new(),
                 cost_type: None,
                 purpose: String::new(),
+                purpose_name: String::new(),
             };
             row(
                 &missing,
@@ -271,6 +272,7 @@ mod tests {
             property: property.into(),
             cost_type: None,
             purpose: purpose.into(),
+            purpose_name: purpose.into(),
         }
     }
 

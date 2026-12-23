@@ -215,8 +215,17 @@ async fn suggests_positions_from_the_categories() {
 #[tokio::test]
 async fn links_categories_with_positions() {
     let s = open(TestDb::with_sample_data()).await;
+    s.db.run("UPDATE rules.purposes SET name = 'Kreditraten' WHERE code = 'installment'");
     let path = "/objekte/1/kategorien";
     let page = s.get(path).await;
+    // Zwecke mit dem Namen und in der Reihenfolge aus category-rules
+    let text = page.text();
+    let at = |label: &str| {
+        text.find(label)
+            .unwrap_or_else(|| panic!("{label}: {text}"))
+    };
+    assert!(at("Kreditraten · Musterweg 1") < at("Erhaltungsaufwand · Musterweg 1"));
+    assert!(at("Erhaltungsaufwand · Musterweg 1") < at("Finanzierung und Umbuchungen"));
     let form = page.form(&format!("/nebenkosten{path}"));
     // Grundsteuer (8) gehört zu Grundbesitzabgaben (1), Gas (11) zu Heizkosten (7)
     assert_eq!(values(&form, "k8"), ["1"]);

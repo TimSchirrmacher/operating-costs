@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use common::purposes::Purposes;
 use serde::{Deserialize, Serialize};
 use tokio_postgres::{GenericClient, Row};
 
@@ -1076,8 +1077,9 @@ pub struct Category {
     pub name: String,
     pub property: String,
     pub cost_type: Option<i16>,
-    /// Zweck in category-rules: operating_cost, maintenance, financing, tax, other
+    /// Schlüssel des Zwecks in category-rules, z. B. operating_cost oder maintenance
     pub purpose: String,
+    pub purpose_name: String,
 }
 
 impl Category {
@@ -1085,17 +1087,6 @@ impl Category {
     pub fn belongs_to(&self, property: &str) -> bool {
         self.purpose == "operating_cost"
             && (self.property.is_empty() || self.property.to_lowercase() == property.to_lowercase())
-    }
-
-    pub fn purpose_label(&self) -> &'static str {
-        match self.purpose.as_str() {
-            "operating_cost" => "Betriebskosten",
-            "maintenance" => "Erhaltungsaufwand",
-            "financing" => "Finanzierung und Umbuchungen",
-            "rent" => "Mieteingang",
-            "tax" => "Sonstiges (steuerrelevant)",
-            _ => "Sonstiges",
-        }
     }
 
     pub fn label(&self) -> String {
@@ -1112,6 +1103,7 @@ pub async fn categories(
     db: &impl GenericClient,
     property: &str,
 ) -> Result<Option<Vec<Category>>, AppError> {
+    let purposes = Purposes::load(db).await?;
     let rows = match db
         .query(
             "SELECT id, name, coalesce(property, ''), cost_type, purpose FROM rules.categories
@@ -1134,21 +1126,23 @@ pub async fn categories(
                 property: row.get(2),
                 cost_type: row.get(3),
                 purpose: row.get(4),
+                purpose_name: purposes.name(row.get(4)).to_owned(),
             })
             .collect(),
     ))
 }
 
 /// Alle Kategorien außer Mieteingängen, für die Zuordnung zu Kostenpositionen: zuerst die
-/// Betriebskosten, dann nach Zweck und Name. `None` ohne Leserecht.
+/// Betriebskosten, dann nach Prio des Zwecks und Name. `None` ohne Leserecht.
 pub async fn all_categories(db: &impl GenericClient) -> Result<Option<Vec<Category>>, AppError> {
+    let purposes = Purposes::load(db).await?;
     let rows = match db
         .query(
             "SELECT id, name, coalesce(property, ''), cost_type, purpose FROM rules.categories
              WHERE purpose <> 'rent'
-             ORDER BY purpose <> 'operating_cost', purpose, cost_type NULLS LAST, name,
-                      property NULLS FIRST",
-            &[],
+             ORDER BY purpose <> 'operating_cost', array_position($1::text[], purpose),
+                      cost_type NULLS LAST, name, property NULLS FIRST",
+            &[&purposes.codes()],
         )
         .await
     {
@@ -1164,6 +1158,7 @@ pub async fn all_categories(db: &impl GenericClient) -> Result<Option<Vec<Catego
                 property: row.get(2),
                 cost_type: row.get(3),
                 purpose: row.get(4),
+                purpose_name: purposes.name(row.get(4)).to_owned(),
             })
             .collect(),
     ))
