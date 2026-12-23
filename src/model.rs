@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use common::purposes::Purposes;
+use common::{format::SETTLEMENT, purposes::Purposes};
 use serde::{Deserialize, Serialize};
 use tokio_postgres::{GenericClient, Row};
 
@@ -1099,6 +1099,7 @@ impl Category {
 }
 
 /// Kategorien mit Zweck Betriebskosten für das Objekt oder ohne Objekt. `None` ohne Leserecht.
+/// Die Kostenart Abrechnung fehlt: Nach- und Rückzahlungen sind selbst keine Kosten.
 pub async fn categories(
     db: &impl GenericClient,
     property: &str,
@@ -1107,10 +1108,10 @@ pub async fn categories(
     let rows = match db
         .query(
             "SELECT id, name, coalesce(property, ''), cost_type, purpose FROM rules.categories
-             WHERE purpose = 'operating_cost'
+             WHERE purpose = 'operating_cost' AND cost_type IS DISTINCT FROM $2
                AND (coalesce(property, '') = '' OR lower(property) = lower($1))
              ORDER BY property NULLS FIRST, cost_type NULLS LAST, name",
-            &[&property],
+            &[&property, &SETTLEMENT],
         )
         .await
     {
@@ -1132,17 +1133,17 @@ pub async fn categories(
     ))
 }
 
-/// Alle Kategorien außer Mieteingängen, für die Zuordnung zu Kostenpositionen: zuerst die
+/// Alle Kategorien außer Mieteingängen und Abrechnungen, für die Zuordnung zu Kostenpositionen: zuerst die
 /// Betriebskosten, dann nach Prio des Zwecks und Name. `None` ohne Leserecht.
 pub async fn all_categories(db: &impl GenericClient) -> Result<Option<Vec<Category>>, AppError> {
     let purposes = Purposes::load(db).await?;
     let rows = match db
         .query(
             "SELECT id, name, coalesce(property, ''), cost_type, purpose FROM rules.categories
-             WHERE purpose <> 'rent'
+             WHERE purpose <> 'rent' AND cost_type IS DISTINCT FROM $2
              ORDER BY purpose <> 'operating_cost', array_position($1::text[], purpose),
                       cost_type NULLS LAST, name, property NULLS FIRST",
-            &[&purposes.codes()],
+            &[&purposes.codes(), &SETTLEMENT],
         )
         .await
     {

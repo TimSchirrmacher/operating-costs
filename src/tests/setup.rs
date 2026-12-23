@@ -183,6 +183,8 @@ async fn suggests_positions_from_the_categories() {
         ("Trinkwasser", 2),
         ("Abwasser", 3),
         ("Gas", 4),
+        // Nach- und Rückzahlungen sind keine Kosten
+        ("Abrechnung", 18),
     ] {
         let id = s.db.category(name, "Musterhaus", "operating_cost");
         s.db.run(&format!(
