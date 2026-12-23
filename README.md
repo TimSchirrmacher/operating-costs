@@ -137,6 +137,15 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.4 (2026-12-23)
+
+- Die Übersicht zählt auch die Zähler aus der Zählerverwaltung, bisher stand dort 0
+- Die Bestätigung nach dem Speichern erscheint auch, wenn gleich der nächste Beleg folgt
+- Hilfetexte zum Vorschlag der Vorauszahlung und zum Import beschreiben wieder, was der Service rechnet
+- Schreiben für ein nur hier angelegtes Mietverhältnis verweisen nicht mehr ins Leere
+- Sind die Zahlen einer Rechnung im Betragsfeld zu groß, erscheint eine Meldung statt eines falschen Betrags
+- Zu große oder abgebrochene Uploads erklärt die Seite, statt einen internen Fehler zu melden
+
 ### 0.19.3 (2026-12-22)
 
 - Menüpunkte Kredite, Prognose und Steuer
