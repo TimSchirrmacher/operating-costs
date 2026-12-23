@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.6 (2026-12-23)
+
+- Kategorien mit der Kostenart Abrechnung werden nicht als Kostenposition vorgeschlagen
+
 ### 0.19.5 (2026-12-23)
 
 - Zuordnung der Kategorien: Namen und Reihenfolge der Zwecke kommen aus dem Regel-Editor
