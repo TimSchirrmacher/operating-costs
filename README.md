@@ -137,6 +137,11 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.5 (2026-12-23)
+
+- Zuordnung der Kategorien: Namen und Reihenfolge der Zwecke kommen aus dem Regel-Editor
+- Menüpunkt Zwecke
+
 ### 0.19.4 (2026-12-23)
 
 - Die Übersicht zählt auch die Zähler aus der Zählerverwaltung, bisher stand dort 0
