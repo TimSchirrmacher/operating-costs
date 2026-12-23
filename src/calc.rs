@@ -1051,24 +1051,24 @@ mod tests {
         assert_eq!(outcome.total(2).unwrap().quantity, Some(23_676));
         assert_eq!(outcome.total(4).unwrap().quantity, Some(26_347));
 
-        let frenkel = outcome.part(10).unwrap();
-        assert_eq!(frenkel.line(2).unwrap().quantity, Some(5_976));
-        assert_eq!(frenkel.line(2).unwrap().share, 17_735);
-        assert_eq!(frenkel.cost, 299_125);
-        assert_eq!(frenkel.prepayments.parts, [(12, 24_720)]);
-        assert_eq!(frenkel.balance, -2_485);
+        let upper = outcome.part(10).unwrap();
+        assert_eq!(upper.line(2).unwrap().quantity, Some(5_976));
+        assert_eq!(upper.line(2).unwrap().share, 17_735);
+        assert_eq!(upper.cost, 299_125);
+        assert_eq!(upper.prepayments.parts, [(12, 24_720)]);
+        assert_eq!(upper.balance, -2_485);
 
-        let paffen = outcome.part(11).unwrap();
-        assert_eq!(paffen.cost, 224_537);
-        assert_eq!(paffen.prepayments.parts, [(2, 20_000), (10, 23_000)]);
-        assert_eq!(paffen.balance, 45_463);
+        let ground = outcome.part(11).unwrap();
+        assert_eq!(ground.cost, 224_537);
+        assert_eq!(ground.prepayments.parts, [(2, 20_000), (10, 23_000)]);
+        assert_eq!(ground.balance, 45_463);
 
         let flat_share = outcome.part(12).unwrap();
         assert_eq!(flat_share.line(3).unwrap().quantity, Some(8_400));
         assert_eq!(flat_share.cost, 215_371);
         assert_eq!(flat_share.balance, 44_629);
         assert_eq!(outcome.parts.len(), 3);
-        assert_eq!(suggestion(frenkel, 24_720, 12_000, 500), None);
+        assert_eq!(suggestion(upper, 24_720, 12_000, 500), None);
     }
 
     /// Die Betriebskostenabrechnung 06/2024 bis 05/2025 aus der bisherigen Tabelle: Mieter B ab
@@ -1540,5 +1540,135 @@ mod tests {
         assert_eq!(round_div(-5, 2), -3);
         assert_eq!(round_div(5, 2), 3);
         assert_eq!(round_div(4, 3), 1);
+    }
+
+    /// Wer auszieht, zahlt bis zum letzten Tag der Mietzeit. Den Rest und eine Einheit ganz ohne
+    /// Mietverhältnis trägt der Vermieter.
+    #[test]
+    fn charges_the_landlord_for_empty_units() {
+        let unit = |id: i32, area: i64| Unit {
+            id,
+            name: format!("Whg {id}"),
+            area: Some(area),
+        };
+        let units = [unit(1, 6000), unit(2, 4000)];
+        let contracts = [contract(
+            1,
+            1,
+            "2020-01-01",
+            Some("2026-03-31"),
+            &[("2020-01-01", 10_000)],
+        )];
+        let positions = [
+            position(1, "Grundsteuer", Key::Area),
+            position(2, "Heizung", Key::Direct),
+        ];
+        let costs = [Cost {
+            id: 1,
+            position_id: 1,
+            micro: 36_500 * MICRO,
+            from: d("2026-01-01"),
+            to: d("2026-12-31"),
+        }];
+        let outcome = calculate(&Input {
+            from: d("2026-01-01"),
+            to: d("2026-12-31"),
+            units: &units,
+            contracts: &contracts,
+            positions: &positions,
+            costs: &costs,
+            meters: &[],
+            readings: &[],
+            direct: &BTreeMap::from([((1, 2), 5_000)]),
+            vacancy_direct: &BTreeMap::from([((1, d("2026-04-01"), 2), 1_234)]),
+            prepayment_override: &BTreeMap::new(),
+        });
+        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+        let parts: Vec<_> = outcome
+            .parts
+            .iter()
+            .map(|p| (p.unit_id, p.contract_id, p.from, p.to, p.cost, p.balance))
+            .collect();
+        // Whg 1 trägt 60 % von 365 €: 219 €, davon 90 von 365 Tagen 54 €
+        assert_eq!(
+            parts,
+            [
+                (1, Some(1), d("2026-01-01"), d("2026-03-31"), 10_400, 19_600),
+                (1, None, d("2026-04-01"), d("2026-12-31"), 17_734, 0),
+                (2, None, d("2026-01-01"), d("2026-12-31"), 14_600, 0),
+            ]
+        );
+        let total = outcome.total(1).unwrap();
+        assert_eq!((total.tenants, total.vacancy), (5_400, 31_100));
+        assert_eq!(outcome.total(2).unwrap().billed(), 6_234);
+    }
+
+    #[test]
+    fn explains_unusable_meter_readings() {
+        let meter = Meter {
+            id: 1,
+            unit_id: Some(1),
+            kind: "Wasser".into(),
+            name: "Bad".into(),
+            installed: None,
+            removed: None,
+        };
+        let used = |meter: &Meter, values: &[(&str, i64, bool)]| {
+            let readings: Vec<Reading> = values
+                .iter()
+                .map(|(date, value, estimated)| Reading {
+                    meter_id: 1,
+                    date: d(date),
+                    value: *value,
+                    estimated: *estimated,
+                })
+                .collect();
+            meter_consumption(meter, &readings, d("2025-12-31"), d("2026-12-31"))
+        };
+        assert_eq!(
+            used(&meter, &[]).unwrap_err(),
+            "Es gibt noch keine Ablesung."
+        );
+        let late = [("2026-06-01", 100, false), ("2026-12-31", 900, false)];
+        assert_eq!(
+            used(&meter, &late).unwrap_err(),
+            "Es fehlt ein Stand am oder vor dem 31.12.2025 (erste Ablesung 01.06.2026)."
+        );
+        let falling = [("2025-12-31", 90_000, false), ("2026-12-31", 500, false)];
+        let error = used(&meter, &falling).unwrap_err();
+        assert!(error.contains("Wurde der Zähler getauscht?"), "{error}");
+        // Nur geschätzt: auf ganze Einheiten gerundet
+        let estimated = [("2025-12-31", 10_049, true), ("2026-12-31", 12_050, true)];
+        assert_eq!(used(&meter, &estimated), Ok((2_100, Vec::new())));
+        // Schon vor dem Zeitraum ausgebaut: kein Verbrauch, auch ohne Stände
+        let mut removed = meter;
+        removed.removed = Some(d("2025-10-31"));
+        assert_eq!(used(&removed, &[]), Ok((0, Vec::new())));
+    }
+
+    #[test]
+    fn asks_for_the_kind_of_meter() {
+        let units = [Unit {
+            id: 1,
+            name: "EG".into(),
+            area: None,
+        }];
+        let mut water = position(1, "Wasser", Key::Consumption);
+        water.meter_kind.clear();
+        let outcome = calculate(&Input {
+            from: d("2026-01-01"),
+            to: d("2026-12-31"),
+            units: &units,
+            contracts: &[],
+            positions: &[water],
+            costs: &[],
+            meters: &[],
+            readings: &[],
+            direct: &BTreeMap::new(),
+            vacancy_direct: &BTreeMap::new(),
+            prepayment_override: &BTreeMap::new(),
+        });
+        assert_eq!(outcome.errors.len(), 1, "{:?}", outcome.errors);
+        assert!(outcome.errors[0].contains("hat keine Zählerart"));
     }
 }

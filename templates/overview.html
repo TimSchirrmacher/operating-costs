@@ -40,7 +40,7 @@
   <details>
     <summary>Abrechnung importieren</summary>
     <form class="stack" method="post" action="/nebenkosten/objekte/{{ p.id }}/abrechnung-import" enctype="multipart/form-data">
-      <p class="hint">Eine ganze Abrechnung als JSON-Datei, etwa eine frühere aus der Tabelle oder der Export „Abrechnung als Datei“: Kostenpositionen, Belege, Zähler und Stände, Zeitraum, Texte und Mietzeiten mit Heizkosten und Vorauszahlungen. Vorhandene Belege und Stände werden übersprungen. Danach wird das Ergebnis mit dem in der Datei verglichen.</p>
+      <p class="hint">Eine ganze Abrechnung als JSON-Datei, etwa eine frühere aus der Tabelle oder der Export „Abrechnung als Datei“: Kostenpositionen, Belege, Zähler und Stände, Zeitraum, Texte und Mietzeiten mit Heizkosten und Vorauszahlungen. Vorhandene Belege und Stände werden übersprungen.</p>
       <div class="actions"><input type="file" name="datei" accept=".json,application/json" required><button type="submit">Importieren</button></div>
     </form>
   </details>

@@ -29,9 +29,10 @@ impl Ratio {
     }
 
     fn add(self, other: Self) -> Result<Self, String> {
+        let left = checked(self.numerator.checked_mul(other.denominator))?;
+        let right = checked(other.numerator.checked_mul(self.denominator))?;
         Self::new(
-            checked(self.numerator.checked_mul(other.denominator))?
-                + checked(other.numerator.checked_mul(self.denominator))?,
+            checked(left.checked_add(right))?,
             checked(self.denominator.checked_mul(other.denominator))?,
         )
     }
@@ -60,7 +61,8 @@ impl Ratio {
     /// In Euro × `scale`, kaufmännisch gerundet
     fn scaled(self, scale: i128) -> Result<i128, String> {
         let scaled = checked(self.numerator.checked_mul(scale))?;
-        let magnitude = (2 * scaled.abs() + self.denominator) / (2 * self.denominator);
+        let doubled = checked(scaled.abs().checked_mul(2))?;
+        let magnitude = checked(doubled.checked_add(self.denominator))? / (2 * self.denominator);
         Ok(if scaled < 0 { -magnitude } else { magnitude })
     }
 
@@ -281,5 +283,44 @@ mod tests {
         assert_eq!(evaluate_micro("1699,13*85/365"), Ok(Some(39_568_780_822)));
         assert_eq!(evaluate_micro("12,5"), Ok(Some(1_250_000_000)));
         assert_eq!(evaluate_micro(""), Ok(None));
+    }
+
+    #[test]
+    fn explains_what_is_wrong_with_a_calculation() {
+        assert_eq!(evaluate("10 : 4"), Ok(Some(250)));
+        assert_eq!(evaluate("+5 * -,5"), Ok(Some(-250)));
+        assert_eq!(evaluate("1/-3"), Ok(Some(-33)));
+        for (input, message) in [
+            ("1/0", "Division durch 0"),
+            ("(1+2", "Klammer nicht geschlossen"),
+            ("5+", "unvollständige Rechnung"),
+            ("*5", "unvollständige Rechnung"),
+            ("2 3+1", "unerwartetes Zeichen"),
+            ("1+2)", "unerwartetes Zeichen"),
+            ("2*x", "„x“ ist in einer Rechnung nicht erlaubt"),
+            ("1,2,3+1", "„1,2,3“ ist keine Zahl"),
+            ("1234567890123456789+1", "ist keine Zahl"),
+            ("999999999999999*999", "Der Betrag ist zu groß"),
+        ] {
+            let error = evaluate(input).unwrap_err();
+            assert!(error.contains(message), "{input}: {error}");
+            assert!(error.starts_with(&format!("„{input}“: ")), "{error}");
+        }
+    }
+
+    /// Zu große Zahlen sind ein Fehler, sie laufen nicht still über
+    #[test]
+    fn refuses_numbers_that_are_too_large() {
+        let large = "999999999999999989*999999999989";
+        for input in [
+            large.to_owned(),
+            format!("{large}*10"),
+            format!("{large}/130000001+{large}/130000003"),
+            format!("{large}*{large}"),
+        ] {
+            let error = evaluate_micro(&input).unwrap_err();
+            assert!(error.contains("zu groß"), "{input}: {error}");
+            assert!(evaluate(&input).unwrap_err().contains("zu groß"));
+        }
     }
 }

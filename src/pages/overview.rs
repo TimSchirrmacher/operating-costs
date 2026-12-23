@@ -56,13 +56,7 @@ pub async fn page(State(state): State<Shared>, Query(query): Query<NoticeQuery>)
         )
         .await?,
     );
-    let meters = count(
-        db.query(
-            "SELECT property_id, count(*) FROM operating_costs.meters GROUP BY property_id",
-            &[],
-        )
-        .await?,
-    );
+    let meters = model::meter_counts(&**db).await?;
     let figures: HashMap<i32, (i64, i64, i64, i64)> = db
         .query(
             "SELECT s.id, count(l.id), count(l.generated_at),

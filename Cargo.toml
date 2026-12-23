@@ -15,6 +15,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "signal", "time"] }
 tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 
+[dev-dependencies]
+common = { path = "../immobilien-stack/common", features = ["testing"] }
+
 # Die Texterkennung in common ist mit opt-level "s" deutlich langsamer
 [profile.release.package.ocrs]
 opt-level = 3
@@ -32,3 +35,15 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.zune-jpeg]
 opt-level = 3
+
+# Auch in den Tests, sonst dauert ein Bescheid Minuten
+[profile.dev.package]
+image = { opt-level = 3 }
+ocrs = { opt-level = 3 }
+rten = { opt-level = 3 }
+rten-base = { opt-level = 3 }
+rten-gemm = { opt-level = 3 }
+rten-imageproc = { opt-level = 3 }
+rten-simd = { opt-level = 3 }
+rten-tensor = { opt-level = 3 }
+rten-vecmath = { opt-level = 3 }

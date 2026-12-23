@@ -13,6 +13,9 @@ mod table;
 mod tex;
 mod web;
 
+#[cfg(test)]
+mod tests;
+
 use std::process::ExitCode;
 
 use anyhow::Result;

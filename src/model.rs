@@ -979,6 +979,22 @@ pub async fn meters_external(db: &impl GenericClient, property_id: i32) -> Resul
     }
 }
 
+/// Anzahl der Zähler je Objekt, die für die Abrechnung gelten, siehe [`meter_source`]
+pub async fn meter_counts(db: &impl GenericClient) -> Result<BTreeMap<i32, i64>, AppError> {
+    let mut counts = BTreeMap::new();
+    let mut tables = vec!["operating_costs.meters"];
+    if readable(db, "meters", "meters").await? {
+        tables.push("meters.meters");
+    }
+    for table in tables {
+        let sql = format!("SELECT property_id, count(*) FROM {table} GROUP BY property_id");
+        for row in &db.query(&sql, &[]).await? {
+            counts.insert(row.get(0), row.get(1));
+        }
+    }
+    Ok(counts)
+}
+
 /// Hat die Zählerverwaltung Zähler für das Objekt, gelten deren Zähler und Stände
 /// (abgelesen, zu Stichtagen geschätzt und berechnet), sonst die eigenen. Fehlt die Leserolle
 /// `meters_reader` noch, gelten die eigenen.

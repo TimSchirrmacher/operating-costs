@@ -7,7 +7,7 @@
     <div class="muted">{{ unit }} · {{ property }} · {{ period }}</div>
   </div>
   <div class="actions">
-    <a class="button secondary" href="/eingang/vertraege/{{ contract_id }}">Mietverhältnis</a>
+    {% if contract_id > 0 %}<a class="button secondary" href="/eingang/vertraege/{{ contract_id }}">Mietverhältnis</a>{% endif %}
     <a class="button secondary" href="/nebenkosten/abrechnungen/{{ statement_id }}">Zur Abrechnung</a>
   </div>
 </div>

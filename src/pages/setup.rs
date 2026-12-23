@@ -870,6 +870,7 @@ pub async fn create_meter(
     Form(form): Form<MeterForm>,
 ) -> PageResult {
     let db = state.db().await?;
+    model::property(&**db, property_id).await?;
     let units = model::units(&**db, property_id).await?;
     let meter = match form.validate(&units) {
         Ok(meter) => meter,

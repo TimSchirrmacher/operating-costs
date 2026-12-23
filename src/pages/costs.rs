@@ -659,6 +659,7 @@ impl Known {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct NewQuery {
+    pub hinweis: String,
     pub position: String,
     pub umsatz: String,
     pub anzeige_von: String,
@@ -703,7 +704,7 @@ pub async fn new_form(
         form.von = from.iso();
         form.bis = to.iso();
     }
-    cost_page(&**db, property_id, None, form, String::new(), Vec::new()).await
+    cost_page(&**db, property_id, None, form, query.hinweis, Vec::new()).await
 }
 
 /// Speichert einen Beleg; `false`, wenn sein Umsatz schon ein Beleg ist

@@ -297,6 +297,7 @@ dependencies = [
  "lopdf",
  "minijinja",
  "ocrs",
+ "postgres",
  "rten",
  "rten-imageproc",
  "serde",
@@ -304,6 +305,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-postgres",
+ "tower",
 ]
 
 [[package]]
@@ -1070,6 +1072,20 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "postgres"
+version = "0.19.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1a55372887678206509240ec3c7dccea84d15752ed5a08a5c39ab7c73726def"
+dependencies = [
+ "bytes",
+ "fallible-iterator",
+ "futures-util",
+ "log",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

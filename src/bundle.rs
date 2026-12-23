@@ -298,7 +298,7 @@ pub fn settings(given: &Map<String, Value>) -> Result<Settings, String> {
     serde_json::from_value(base).map_err(|e| e.to_string())
 }
 
-/// Die Abrechnung als Datei: alles, was sie zum Rechnen braucht, mit dem Ergebnis zum Vergleich
+/// Die Abrechnung als Datei: alles, was sie zum Rechnen braucht
 pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading]) -> Bundle {
     let outcome: &Outcome = &view.outcome;
     let statement = &view.statement;

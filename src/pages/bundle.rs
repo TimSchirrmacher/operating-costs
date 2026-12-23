@@ -2,8 +2,7 @@
 //!
 //! Der Import legt fehlende Kostenpositionen an, ergänzt Belege, Zähler und Stände, legt die
 //! Abrechnung mit ihren Mietzeiten an und trägt Empfänger, Einzelbeträge und abweichende
-//! Vorauszahlungen in die Schreiben ein. Danach rechnet er die Abrechnung und vergleicht das
-//! Ergebnis mit dem in der Datei. Bei einem Fehler speichert er nichts.
+//! Vorauszahlungen in die Schreiben ein. Bei einem Fehler speichert er nichts.
 
 use std::collections::BTreeMap;
 
