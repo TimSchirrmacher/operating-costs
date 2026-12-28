@@ -19,7 +19,7 @@ use crate::{
     calc::Key,
     date::Date,
     exchange::{Outcome, counts, upload},
-    format::parse_amount,
+    format::{parse_amount, parse_reading},
     formula,
     model::{
         self, Component, Content, ContractRow, Installment, MeterRow, PositionRow, Property,
@@ -1021,7 +1021,7 @@ async fn import_meters(
                     continue;
                 }
             };
-            let value = match parse_amount(reading.stand.as_str(), false) {
+            let value = match parse_reading(reading.stand.as_str()) {
                 Ok(Some(value)) => value,
                 Ok(None) => {
                     errors.push(&place, format!("Stand am {date} fehlt."));

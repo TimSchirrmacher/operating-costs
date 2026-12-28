@@ -16,7 +16,7 @@ use crate::{
     date::Date,
     exchange::{Cell, FormatQuery, Outcome, Table, counts, iso_date},
     filters,
-    format::parse_amount,
+    format::parse_reading,
     model::{self, MeterRow, Property, UnitRow},
     web::{AppError, PageResult, Shared, render},
 };
@@ -248,7 +248,7 @@ pub async fn save(
     let mut values = Vec::new();
     for meter in &meters {
         let text = field(&fields, &format!("z{}", meter.id));
-        match parse_amount(text, false) {
+        match parse_reading(text) {
             Ok(value) => values.push((meter.id, value)),
             Err(message) => errors.push(format!("{}: {message}", meter.label(&units))),
         }
@@ -428,7 +428,7 @@ pub async fn import(
         };
         let mut text = String::new();
         record.set_amount("stand", &mut text);
-        let value = match parse_amount(&text, false) {
+        let value = match parse_reading(&text) {
             Ok(Some(value)) => value,
             Ok(None) => {
                 outcome.error(record, "stand fehlt");

@@ -354,6 +354,11 @@ async fn records_readings() {
         ("30.06.2024", (kitchen, "viel"), "EG · Wasser Küche"),
         (
             "30.06.2024",
+            (kitchen, "123.456"),
+            "„123.456“ kann 123,456 oder 123456 heißen.",
+        ),
+        (
+            "30.06.2024",
             (kitchen, "90"),
             "ist kleiner als am 31.12.2023",
         ),
@@ -444,7 +449,8 @@ async fn exchanges_readings_as_a_file() {
                  EG;;;;31.12.2024;1\n\
                  EG;Wasser;Küche;W-1;morgen;1\n\
                  EG;Wasser;Küche;W-1;31.12.2026;\n\
-                 EG;Wasser;Küche;W-1;31.12.2027;10\n";
+                 EG;Wasser;Küche;W-1;31.12.2027;10\n\
+                 EG;Wasser;Küche;W-1;31.12.2028;1.234\n";
     let page = s.browser.upload(&import, "staende.csv", wrong.as_bytes());
     let errors = page.await.ok().errors();
     for message in [
@@ -452,6 +458,7 @@ async fn exchanges_readings_as_a_file() {
         "Zeile 4: zaehlerart fehlt",
         "Zeile 5: ",
         "Zeile 6: stand fehlt",
+        "Zeile 8: „1.234“ kann 1,234 oder 1234 heißen.",
     ] {
         assert!(errors.contains(message), "{message} fehlt in {errors}");
     }
