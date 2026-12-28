@@ -106,7 +106,7 @@ async fn mail_status_of(
         .unwrap_or_default();
     let sent_text = if mail.is_sent() {
         mail.sent_text()
-    } else if !letter.mailed_on.is_empty() {
+    } else if mail.history.is_empty() && !letter.mailed_on.is_empty() {
         format!(
             "per Mail verschickt am {} an {}",
             letter.mailed_on, letter.mailed_to
