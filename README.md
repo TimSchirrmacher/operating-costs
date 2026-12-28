@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.19.9 (2026-12-29)
+
+- Zählerstände wie „123.456“ werden nicht mehr still als 123456 gelesen, der Service fragt nach. Beträge wie „0.125“ oder „1234.567“ gelten nicht mehr als Tausenderpunkt
+
 ### 0.19.8 (2026-12-29)
 
 - Beendet ein Bescheid beim Lesen den ganzen Service, wird er nach dem Neustart nur noch einmal versucht und danach mit einem Hinweis liegen gelassen
