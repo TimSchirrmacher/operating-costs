@@ -32,6 +32,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_scan_state.sql"),
     include_str!("../migrations/0009_cost_splits.sql"),
     include_str!("../migrations/0010_cost_parts.sql"),
+    include_str!("../migrations/0011_scan_attempts.sql"),
 ];
 
 fn main() -> ExitCode {

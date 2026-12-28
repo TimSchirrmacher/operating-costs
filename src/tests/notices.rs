@@ -282,9 +282,28 @@ async fn survives_unreadable_files() {
     assert_eq!(s.browser.get(&format!("{path}/datei")).await.status, 404);
 
     // Nach einem Neustart geht eine unterbrochene Erkennung weiter
-    s.db.run("UPDATE operating_costs.splits SET scanning = true, scan_note = ''");
+    let interrupted = "UPDATE operating_costs.splits SET scanning = true, scan_note = ''";
+    s.db.run(interrupted);
     crate::pages::resume_scans(s.state.clone());
     read(&s, &answer)
+        .await
+        .shows("Die Datei des Bescheids fehlt.");
+
+    // Hat eine Datei den Service zweimal beendet, bleibt sie liegen. Die danach geht weiter.
+    let next = s
+        .browser
+        .upload(&upload, "kaputt.pdf", b"%PDF-1.7 kaputt")
+        .await;
+    read(&s, &next).await;
+    s.db.run(interrupted);
+    s.db.run("UPDATE operating_costs.splits SET scan_attempts = 2 WHERE id = 500");
+    crate::pages::resume_scans(s.state.clone());
+    read(&s, &next).await.shows("Kein Text erkannt");
+    let page = read(&s, &answer).await;
+    page.shows("Der Bescheid ließ sich nicht lesen. Bitte die Beträge eintragen.");
+    // Auf Wunsch wieder von vorn
+    let again = s.browser.post(&format!("{path}/erkennen"), &[]).await;
+    read(&s, &again)
         .await
         .shows("Die Datei des Bescheids fehlt.");
 }

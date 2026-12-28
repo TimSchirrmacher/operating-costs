@@ -682,11 +682,16 @@ fn running() -> MutexGuard<'static, HashMap<i32, (usize, usize)>> {
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Beendet eine Datei den Service, wird sie nach dem Neustart nur noch einmal versucht
+const MAX_ATTEMPTS: i16 = 2;
+const UNREADABLE: &str = "Der Bescheid ließ sich nicht lesen. Bitte die Beträge eintragen.";
+
 /// Startet das Lesen im Hintergrund, die Seite fragt den Stand ab
 async fn start(state: &Shared, id: i32) -> Result<(), AppError> {
     let db = state.db().await?;
     db.execute(
-        "UPDATE operating_costs.splits SET scanning = true, scan_note = '' WHERE id = $1",
+        "UPDATE operating_costs.splits SET scanning = true, scan_note = '', scan_attempts = 0
+         WHERE id = $1",
         &[&id],
     )
     .await?;
@@ -694,54 +699,89 @@ async fn start(state: &Shared, id: i32) -> Result<(), AppError> {
         return Ok(());
     }
     let state = state.clone();
-    tokio::spawn(async move {
-        let note = match read_file(&state, id).await {
-            Ok(note) => note,
-            Err(error) => {
-                if let AppError::Internal(error) = error {
-                    eprintln!("Bescheid {id} nicht gelesen: {error:#}");
-                }
-                "Der Bescheid ließ sich nicht lesen. Bitte die Beträge eintragen.".to_owned()
-            }
-        };
-        if let Ok(db) = state.db().await
-            && let Err(error) = db
-                .execute(
-                    "UPDATE operating_costs.splits SET scanning = false, scan_note = $2
-                     WHERE id = $1",
-                    &[&id, &note],
-                )
-                .await
-        {
-            eprintln!("Bescheid {id}: {error:#}");
-        }
-        running().remove(&id);
-    });
+    tokio::spawn(async move { work(&state, id).await });
     Ok(())
 }
 
-/// Nach einem Neustart: unterbrochene Erkennungen noch einmal
+/// Liest den Bescheid und hält das Ergebnis fest, auch wenn es ein Fehler ist
+async fn work(state: &Shared, id: i32) {
+    let note = match read_file(state, id).await {
+        Ok(note) => note,
+        Err(error) => {
+            if let AppError::Internal(error) = error {
+                eprintln!("Bescheid {id} nicht gelesen: {error:#}");
+            }
+            UNREADABLE.to_owned()
+        }
+    };
+    if let Err(error) = finish(state, id, &note).await {
+        eprintln!("Bescheid {id}: {error:?}");
+    }
+    running().remove(&id);
+}
+
+async fn finish(state: &Shared, id: i32, note: &str) -> Result<(), AppError> {
+    state
+        .db()
+        .await?
+        .execute(
+            "UPDATE operating_costs.splits SET scanning = false, scan_note = $2 WHERE id = $1",
+            &[&id, &note],
+        )
+        .await?;
+    Ok(())
+}
+
+/// Nach einem Neustart: unterbrochene Erkennungen noch einmal, eine nach der anderen. So zählt der
+/// Versuch nur für die Datei, die den Service beendet, und nicht für die daneben.
 pub fn resume(state: Shared) {
     tokio::spawn(async move {
-        let ids: Vec<i32> = match state.db().await {
-            Ok(db) => db
-                .query(
-                    "SELECT id FROM operating_costs.splits WHERE scanning ORDER BY id",
-                    &[],
-                )
-                .await
-                .map(|rows| rows.iter().map(|row| row.get(0)).collect())
-                .unwrap_or_default(),
-            Err(_) => return,
-        };
-        for id in ids {
-            let _ = start(&state, id).await;
+        if let Err(error) = resume_all(&state).await {
+            eprintln!("Unterbrochene Erkennungen nicht fortgesetzt: {error:?}");
         }
     });
+}
+
+async fn resume_all(state: &Shared) -> Result<(), AppError> {
+    let mut last = 0;
+    loop {
+        let next = state
+            .db()
+            .await?
+            .query_opt(
+                "SELECT id, scan_attempts FROM operating_costs.splits
+                 WHERE scanning AND id > $1 ORDER BY id LIMIT 1",
+                &[&last],
+            )
+            .await?;
+        let Some(row) = next else {
+            return Ok(());
+        };
+        last = row.get(0);
+        if running().contains_key(&last) {
+            // Inzwischen über die Seite neu gestartet
+            continue;
+        }
+        if row.get::<_, i16>(1) >= MAX_ATTEMPTS {
+            eprintln!(
+                "Bescheid {last} hat den Service mehrmals beendet und wird nicht mehr gelesen"
+            );
+            finish(state, last, UNREADABLE).await?;
+            continue;
+        }
+        running().insert(last, (0, 0));
+        work(state, last).await;
+    }
 }
 
 async fn read_file(state: &Shared, id: i32) -> Result<String, AppError> {
     let db = state.db().await?;
+    // Vor dem Lesen gezählt: Danach käme es bei einem Absturz nicht mehr dazu
+    db.execute(
+        "UPDATE operating_costs.splits SET scan_attempts = scan_attempts + 1 WHERE id = $1",
+        &[&id],
+    )
+    .await?;
     let (_, split) = model::split(&**db, id).await?;
     let Some(bytes) = state.files.read_file(&split.file).await? else {
         return Ok("Die Datei des Bescheids fehlt.".to_owned());
