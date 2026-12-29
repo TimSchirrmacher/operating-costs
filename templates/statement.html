@@ -62,6 +62,7 @@
             {% else if p.stale %}<span class="chip late">veraltet</span> erzeugt {{ p.generated }}
             {% else %}<span class="chip ok">erzeugt</span> {{ p.generated }}{% endif %}
             {% if !p.mailed_on.is_empty() %}<div><span class="chip mailed" title="per Mail verschickt am {{ p.mailed_on }} an {{ p.mailed_to }}">per Mail {{ p.mailed_on }}</span> <span class="muted">an {{ p.mailed_to }}</span></div>{% endif %}
+            {% if !p.posted_on.is_empty() %}<div><span class="chip mailed">verschickt {{ p.posted_on }}</span></div>{% endif %}
             {% if p.mail_failed %}<div><a class="chip failed" href="/nebenkosten/schreiben/{{ p.letter_id.unwrap_or_default() }}">Mail fehlgeschlagen</a></div>{% else if p.mail_pending %}<div><span class="chip off">Mail wartet</span></div>{% endif %}
           {% endif %}
         </td>
@@ -70,6 +71,13 @@
     </tbody>
   </table>
   </div>
+  {% if unsent > 0 %}
+  <form class="actions" method="post" action="/nebenkosten/abrechnungen/{{ id }}/verschickt">
+    <label class="inline">Verschickt am <input type="date" name="datum" value="{{ today }}" max="{{ today }}" required></label>
+    <button class="secondary" type="submit">{% if unsent == 1 %}1 Schreiben{% else %}{{ unsent }} Schreiben{% endif %} als verschickt vermerken</button>
+    <span class="hint">Mit der Post oder persönlich.<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Gilt für alle erzeugten Schreiben, die weder per Mail verschickt noch vermerkt sind. Bis alle verschickt sind, erinnert eine <a href="/aufgaben/">Aufgabe</a> an die Frist. Per Mail Verschicktes zählt von selbst.</span></span></span>
+  </form>
+  {% endif %}
 </div>
 
 {% if !direct_columns.is_empty() %}

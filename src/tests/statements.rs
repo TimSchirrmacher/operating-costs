@@ -1,6 +1,7 @@
 //! Abrechnungen, ihre Schreiben, die neue Vorauszahlung und der Versand
 
 use super::{House, Service, house, open, open_with, row, values};
+use crate::due;
 use common::testing::{Form, Page, TestDb, latex};
 
 /// Abrechnung 2024 des Musterhauses, alles über die Formulare eingegeben. Von Hand gerechnet:
@@ -858,6 +859,79 @@ async fn sends_a_statement_by_mail() {
     page.shows(crate::mail::NO_MAIL).shows(&sent);
     let page = s.browser.post(&send, &early).await.ok();
     page.shows(crate::mail::NO_MAIL);
+}
+
+/// § 556 Abs. 3 BGB: erinnert, bis alle Schreiben verschickt sind
+#[tokio::test]
+async fn announces_the_deadline() {
+    let s = open(TestDb::new()).await;
+    let h = house(&s.db);
+    let year = s.db.day(0).year;
+    let shown = async || {
+        due::refresh(s.state.clone()).await.unwrap();
+        s.db.list::<String>(
+            "SELECT concat_ws('|', ref_id, occasion, due_date, title, note, links #>> '{0,href}')
+             FROM operating_costs.due ORDER BY occasion",
+        )
+    };
+    // Noch keine Abrechnung: nur der letzte abgelaufene Zeitraum, nicht alle davor
+    let rows = shown().await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let start = format!(
+        "{}|{}-12-31|{year}-12-31|Nebenkostenabrechnung {}, Musterhaus|Für den Zeitraum gibt es \
+         noch keine Abrechnung.",
+        h.property,
+        year - 1,
+        year - 1
+    );
+    assert!(rows[0].starts_with(&start), "{rows:?}");
+    assert!(rows[0].ends_with(&format!("abrechnungen/neu?objekt={}", h.property)));
+
+    let new = format!("/abrechnungen/neu?objekt={}", h.property);
+    let form = s.get(&new).await.form("/nebenkosten/abrechnungen/neu");
+    s.submit(&form).await.shows("Abrechnung angelegt.");
+    let page = "/abrechnungen/1";
+    s.get(page).await.hides("als verschickt vermerken");
+    assert!(shown().await[0].contains("0 von 2 Schreiben verschickt, 0 erzeugt."));
+    s.db.run("UPDATE operating_costs.letters SET generated_at = now()");
+    let action = "/nebenkosten/abrechnungen/1/verschickt";
+    let mut form = s.get(page).await.form(action);
+    form.set("datum", &s.db.day(1).iso());
+    s.submit(&form).await.shows("bitte ein Datum bis heute");
+    form.set("datum", &s.db.day(0).iso());
+    let after = s.submit(&form).await;
+    after
+        .shows("2 Schreiben als verschickt am")
+        .hides("Schreiben als verschickt vermerken");
+    assert!(shown().await.is_empty());
+
+    // Rückgängig am Schreiben, dann eine unzustellbare Mail
+    let letter = "/nebenkosten/schreiben/1/verschickt";
+    let form = s.get("/schreiben/1").await.form(letter);
+    let page = s.submit(&form).await;
+    page.shows("gilt nicht mehr als verschickt");
+    assert!(shown().await[0].contains("1 von 2 Schreiben verschickt"));
+    s.db.run("UPDATE operating_costs.letters SET mail_returned_at = now() WHERE id = 1");
+    let rows = shown().await;
+    assert!(rows[0].contains(&format!("|{}-12-31/{}|", year - 1, s.db.day(0).iso())));
+    assert!(rows[0].contains("als unzustellbar zurück"), "{rows:?}");
+    s.submit(&page.form(letter)).await.shows("vermerkt.");
+    assert!(shown().await.is_empty());
+
+    // Eine verstrichene Frist bleibt stehen, wenn sie bekannt war
+    s.db.run(&format!(
+        "DELETE FROM operating_costs.statements;
+         INSERT INTO operating_costs.due (kind, ref_id, occasion, title)
+         VALUES ('statement', {}, '{}-12-31', '')",
+        h.property,
+        year - 2
+    ));
+    assert_eq!(shown().await.len(), 2);
+    // Ohne Vorauszahlungen gibt es nichts abzurechnen
+    s.db.run("UPDATE rent_check.amounts SET prepayment = 0");
+    assert!(shown().await.is_empty());
+    s.db.lock("rent_check");
+    due::refresh(s.state.clone()).await.unwrap();
 }
 
 #[tokio::test]

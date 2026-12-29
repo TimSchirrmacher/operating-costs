@@ -206,6 +206,14 @@ pub fn router(state: Shared) -> Router<Shared> {
         )
         .route("/nebenkosten/schreiben/{id}/mail", post(letters::send_mail))
         .route(
+            "/nebenkosten/schreiben/{id}/verschickt",
+            post(letters::mark_posted),
+        )
+        .route(
+            "/nebenkosten/abrechnungen/{id}/verschickt",
+            post(statements::mark_posted),
+        )
+        .route(
             "/nebenkosten/schreiben/{id}/versand",
             get(letters::mail_status),
         )
@@ -265,6 +273,25 @@ pub fn optional_date(text: &str, label: &str) -> Result<Option<Date>, String> {
         Ok(None)
     } else {
         parse_date(text, label).map(Some)
+    }
+}
+
+/// Formular „Verschickt am“: mit der Post oder persönlich übergeben
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct PostedForm {
+    /// JJJJ-MM-TT, leer = doch nicht verschickt
+    pub datum: String,
+}
+
+impl PostedForm {
+    pub fn date(&self, today: Date) -> Result<Option<Date>, String> {
+        match optional_date(&self.datum, "Verschickt am")? {
+            Some(date) if date > today => {
+                Err("Verschickt am: bitte ein Datum bis heute angeben.".into())
+            }
+            date => Ok(date),
+        }
     }
 }
 

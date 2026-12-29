@@ -12,7 +12,7 @@ use serde::Deserialize;
 use tokio_postgres::GenericClient;
 
 use super::{
-    BASE, ConfirmForm, Fields, NoticeQuery, field, optional_date, parse_date, quantity,
+    BASE, ConfirmForm, Fields, NoticeQuery, PostedForm, field, optional_date, parse_date, quantity,
     redirect_with,
 };
 use crate::{
@@ -527,6 +527,8 @@ pub struct PartRow {
     /// Mailversand: Tag und Adressen des letzten Versands, leer = nicht per Mail verschickt
     pub mailed_on: String,
     pub mailed_to: String,
+    /// Auf anderem Weg verschickt am
+    pub posted_on: String,
     pub mail_pending: bool,
     pub mail_failed: bool,
 }
@@ -586,6 +588,9 @@ struct Page {
     /// Neue Vorauszahlungen, die noch in die Eingangskontrolle sollen
     open_takeovers: usize,
     letters: usize,
+    /// Erzeugt, aber noch nicht verschickt
+    unsent: usize,
+    today: String,
 }
 
 /// Abweichende Mietzeit oder Mietverhältnis nur dieser Abrechnung, für die Seite
@@ -785,6 +790,10 @@ pub async fn page(
                 .unwrap_or_default(),
             mailed_on: letter.map(|l| l.mailed_on.clone()).unwrap_or_default(),
             mailed_to: letter.map(|l| l.mailed_to.clone()).unwrap_or_default(),
+            posted_on: letter
+                .and_then(|l| l.posted_on)
+                .map(|d| d.to_string())
+                .unwrap_or_default(),
             mail_pending: letter
                 .and_then(|l| mails.get(&l.id))
                 .is_some_and(|m| !m.pending.is_empty()),
@@ -987,8 +996,42 @@ pub async fn page(
         generated,
         open_takeovers: view.letters.iter().filter(|l| is_open(&view, l)).count(),
         letters: view.letters.len(),
+        unsent: view
+            .letters
+            .iter()
+            .filter(|l| l.generated.is_some() && !l.is_sent())
+            .count(),
+        today: today.iso(),
         property: view.property.clone(),
     })
+}
+
+/// „Als verschickt vermerken“ für alle erzeugten Schreiben, die noch nicht verschickt sind
+pub async fn mark_posted(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<PostedForm>,
+) -> PageResult {
+    let db = state.db().await?;
+    model::statement(&**db, id).await?;
+    let notice = match form.date(model::today(&**db).await?) {
+        Err(message) => message,
+        Ok(None) => "Verschickt am fehlt.".into(),
+        Ok(Some(date)) => {
+            let count = db
+                .execute(
+                    "UPDATE operating_costs.letters SET posted_on = $2::text::date
+                     WHERE statement_id = $1 AND generated_at IS NOT NULL
+                       AND mailed_at IS NULL AND posted_on IS NULL",
+                    &[&id, &date.iso()],
+                )
+                .await?;
+            format!("{count} Schreiben als verschickt am {date} vermerkt.")
+        }
+    };
+    drop(db);
+    crate::due::refresh_logged(&state).await;
+    Ok(redirect_with(&format!("{BASE}/abrechnungen/{id}"), &notice))
 }
 
 /// Speichert die Einzelbeträge aller Schreiben, Felder `d<Schreiben>_<Position>`

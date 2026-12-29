@@ -10,9 +10,10 @@ use axum::{
 };
 use serde::Deserialize;
 
-use super::{BASE, Fields, NoticeQuery, field, quantity, redirect_with};
+use super::{BASE, Fields, NoticeQuery, PostedForm, field, quantity, redirect_with};
 use crate::{
     calc::Key,
+    date::Date,
     filters,
     format::euro,
     mail::{self, MailForm, Summary},
@@ -69,6 +70,7 @@ struct Page {
     recorded: bool,
     mail: MailView,
     status: MailStatus,
+    today: String,
 }
 
 /// Formular „Per Mail senden“ auf der Seite des Schreibens
@@ -88,6 +90,8 @@ pub struct MailStatus {
     mail: Summary,
     /// „per Mail verschickt am … an …“, leer = nicht verschickt
     sent_text: String,
+    /// „12.01.2027“, leer = nicht auf anderem Weg verschickt
+    posted_on: String,
 }
 
 #[derive(Template)]
@@ -118,6 +122,7 @@ async fn mail_status_of(
         id: letter.id,
         mail,
         sent_text,
+        posted_on: letter.posted_on.map(|d| d.to_string()).unwrap_or_default(),
     })
 }
 
@@ -383,6 +388,7 @@ async fn page_with_mail(
         recorded: view.is_recorded(letter),
         mail,
         status,
+        today: model::today(db).await?.iso(),
     })
 }
 
@@ -418,6 +424,33 @@ pub async fn mail_status(State(state): State<Shared>, Path(id): Path<i32>) -> Pa
     render(&MailStatusPart {
         status: mail_status_of(&**db, &letter).await?,
     })
+}
+
+/// „Verschickt am“: mit der Post oder persönlich übergeben
+pub async fn mark_posted(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<PostedForm>,
+) -> PageResult {
+    let db = state.db().await?;
+    model::letter(&**db, id).await?;
+    let notice = match form.date(model::today(&**db).await?) {
+        Err(message) => message,
+        Ok(date) => {
+            db.execute(
+                "UPDATE operating_costs.letters SET posted_on = $2::text::date WHERE id = $1",
+                &[&id, &date.map(Date::iso)],
+            )
+            .await?;
+            date.map_or_else(
+                || "Die Abrechnung gilt nicht mehr als verschickt.".into(),
+                |date| format!("Verschickt am {date} vermerkt."),
+            )
+        }
+    };
+    drop(db);
+    crate::due::refresh_logged(&state).await;
+    Ok(redirect_with(&format!("{BASE}/schreiben/{id}"), &notice))
 }
 
 /// Größtes PDF im Anhang; viele Mailserver nehmen um 10 MB an

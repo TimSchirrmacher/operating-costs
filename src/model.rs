@@ -1606,13 +1606,22 @@ pub struct LetterRow {
     /// Zuletzt per Mail verschickt am (TT.MM.JJJJ, leer = nie) an
     pub mailed_on: String,
     pub mailed_to: String,
+    /// Auf anderem Weg verschickt am
+    pub posted_on: Option<Date>,
+}
+
+impl LetterRow {
+    pub fn is_sent(&self) -> bool {
+        !self.mailed_on.is_empty() || self.posted_on.is_some()
+    }
 }
 
 const LETTER_COLUMNS: &str = "id, statement_id, contract_id, inputs, context, tenant,
     round(new_prepayment * 100)::bigint,
     to_char(new_prepayment_from, 'YYYY-MM-DD'), file,
     to_char(generated_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY HH24:MI'), recorded,
-    coalesce(to_char(mailed_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY'), ''), mailed_to";
+    coalesce(to_char(mailed_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY'), ''), mailed_to,
+    to_char(posted_on, 'YYYY-MM-DD')";
 
 fn letter_from(row: &Row) -> LetterRow {
     LetterRow {
@@ -1629,6 +1638,7 @@ fn letter_from(row: &Row) -> LetterRow {
         recorded: row.get(10),
         mailed_on: row.get(11),
         mailed_to: row.get(12),
+        posted_on: date(row, 13),
     }
 }
 

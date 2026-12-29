@@ -62,7 +62,7 @@ table.shares { width: auto; }
 table.shares :is(th, td) { padding-inline: 6px; vertical-align: middle; }
 .table-wrap:has(> table.shares) { width: fit-content; max-width: 100%; }
 .stack > h2 { margin: 0; }
-div.stack > .table-wrap, div.stack > .table-wrap + form { margin-top: 12px; }
+div.stack > .table-wrap, div.stack > .table-wrap + form, .table-wrap + .actions { margin-top: 12px; }
 table.shares input { width: 100%; min-width: 92px; }
 td.sub { padding-left: 28px; }
 @media (max-width: 960px) {

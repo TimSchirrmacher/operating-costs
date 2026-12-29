@@ -79,6 +79,13 @@
   </form>
   {% endif %}
 </details>
+{% if (status.sent_text.is_empty() || status.mail.is_returned()) && status.posted_on.is_empty() %}
+<form class="panel actions" method="post" action="/nebenkosten/schreiben/{{ id }}/verschickt">
+  <label class="inline">Verschickt am <input type="date" name="datum" value="{{ today }}" max="{{ today }}" required></label>
+  <button class="secondary" type="submit">Als verschickt vermerken</button>
+  <span class="hint">Mit der Post verschickt, eingeworfen oder persönlich übergeben.</span>
+</form>
+{% endif %}
 {% endif %}
 
 <form class="panel stack" method="post" action="/nebenkosten/schreiben/{{ id }}">

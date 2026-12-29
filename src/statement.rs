@@ -957,6 +957,7 @@ pub mod sample {
             recorded: false,
             mailed_on: String::new(),
             mailed_to: String::new(),
+            posted_on: None,
         }
     }
 

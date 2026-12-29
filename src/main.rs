@@ -1,6 +1,7 @@
 mod bescheid;
 mod bundle;
 mod calc;
+mod due;
 mod formula;
 mod mail;
 mod model;
@@ -34,6 +35,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0010_cost_parts.sql"),
     include_str!("../migrations/0011_scan_attempts.sql"),
     include_str!("../migrations/0012_mail_returned.sql"),
+    include_str!("../migrations/0013_due.sql"),
 ];
 
 fn main() -> ExitCode {
@@ -49,5 +51,7 @@ async fn run() -> Result<()> {
     parts::publish(&state).await;
     mail::spawn(state.clone());
     pages::resume_scans(state.clone());
+    let shared = state.clone();
+    common::due::spawn(move || due::refresh(shared.clone()));
     web::serve(&web::UI, config.port, pages::router(state.clone()), state).await
 }
