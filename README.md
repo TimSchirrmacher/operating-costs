@@ -137,6 +137,11 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.20.0 (2026-12-29)
+
+- Die Abrechnungsfrist (§ 556 Abs. 3 BGB) erscheint unter Aufgaben, auch ohne angelegte Abrechnung
+- Schreiben lassen sich als mit der Post verschickt vermerken, einzeln oder für die ganze Abrechnung
+
 ### 0.19.10 (2026-12-29)
 
 - Kommt die Mail mit einer Abrechnung als unzustellbar zurück, gilt sie wieder als nicht verschickt. Die Seite nennt Adresse und Grund
