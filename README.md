@@ -137,6 +137,11 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.21.1 (2026-12-29)
+
+- Nach dem Verkauf eines Objekts gibt es keine neuen Abrechnungszeiträume und Aufgaben mehr, den laufenden rechnet der Käufer ab
+- Neuer Menüpunkt „Start“ mit der Startseite
+
 ### 0.21.0 (2026-12-29)
 
 - Die Texterkennung von Belegen und Bescheiden liest auch schwarzweiße Scans (CCITT, JBIG2), gedrehte Seiten und Scans aus mehreren Ebenen
