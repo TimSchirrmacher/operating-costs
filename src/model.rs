@@ -61,6 +61,8 @@ pub struct Property {
     /// Standard-Abrechnungszeitraum aus properties: erster Monat (1–12) und Länge in Monaten
     pub billing_start: u32,
     pub billing_months: u32,
+    /// Verkauft: Ab diesem Tag gehört das Objekt jemand anderem
+    pub sold_on: Option<Date>,
 }
 
 impl Property {
@@ -80,8 +82,10 @@ impl Property {
         (from, from.add_months(months).add_days(-1))
     }
 
-    /// Letzter Standard-Zeitraum, der vor `today` endet
+    /// Letzter Standard-Zeitraum, der vor `today` endet, bei einem verkauften Objekt vor dem
+    /// Verkauf: Den laufenden rechnet der Käufer ab.
     pub fn last_complete_period(&self, today: Date) -> (Date, Date) {
+        let today = self.sold_on.map_or(today, |sold| sold.min(today));
         let (from, _) = self.period_containing(today);
         self.period_containing(from.add_days(-1))
     }
@@ -113,13 +117,14 @@ fn property_from(row: &Row) -> Property {
         city: row.get(4),
         billing_start: u32::try_from(row.get::<_, i32>(5)).unwrap_or(1),
         billing_months: u32::try_from(row.get::<_, i32>(6)).unwrap_or(12),
+        sold_on: date(row, 7),
     }
 }
 
-/// Den Abrechnungszeitraum über JSON, damit ein älteres properties ohne die Spalten nicht stört
+/// Abrechnungszeitraum und Verkauf über JSON, damit ein älteres properties ohne die Spalten nicht stört
 const PROPERTY_COLUMNS: &str = "id, name, coalesce(street, ''), coalesce(postal_code, ''),
     coalesce(city, ''), coalesce((to_jsonb(p) ->> 'billing_start_month')::int, 1),
-    coalesce((to_jsonb(p) ->> 'billing_months')::int, 12)";
+    coalesce((to_jsonb(p) ->> 'billing_months')::int, 12), to_jsonb(p) ->> 'sold_on'";
 
 pub async fn properties(db: &impl GenericClient) -> Result<Vec<Property>, AppError> {
     let rows = db
@@ -1732,6 +1737,7 @@ mod billing_tests {
             city: String::new(),
             billing_start: start,
             billing_months: months,
+            sold_on: None,
         }
     }
 

@@ -285,6 +285,7 @@ mod tests {
             city: String::new(),
             billing_start: 1,
             billing_months: 12,
+            sold_on: None,
         }
     }
 

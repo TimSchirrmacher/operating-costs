@@ -7,6 +7,9 @@
 //!
 //! Fristen, die beim ersten Lauf schon verstrichen sind, kommen nicht dazu. Eine bekannte bleibt
 //! auch danach stehen: Der Mieter kann die Abrechnung weiter verlangen.
+//!
+//! Bei einem verkauften Objekt bleiben die Zeiträume, die vor dem Verkauf zu Ende waren. Den
+//! laufenden rechnet der Käufer ab (BGH, VIII ZR 168/03).
 
 use std::collections::{HashMap, HashSet};
 

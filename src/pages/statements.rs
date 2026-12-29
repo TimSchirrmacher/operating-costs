@@ -249,6 +249,7 @@ pub async fn new_form(State(state): State<Shared>, Query(query): Query<NewQuery>
     };
     let today = model::today(&**db).await?;
     form.letter_date = today.iso();
+    let mut errors = Vec::new();
     if let Ok(property_id) = query.objekt.parse::<i32>() {
         let units = model::units(&**db, property_id).await?;
         let property = model::property(&**db, property_id).await?;
@@ -260,6 +261,12 @@ pub async fn new_form(State(state): State<Shared>, Query(query): Query<NewQuery>
             Some(last) => property.period_after(last.to),
             None => property.last_complete_period(today),
         };
+        if let Some(sold) = property.sold_on.filter(|sold| to >= *sold) {
+            errors.push(format!(
+                "Das Objekt ist zum {sold} verkauft. Den Zeitraum, der dann läuft, rechnet der \
+                 Käufer ab."
+            ));
+        }
         form.from = from.iso_month();
         form.to = to.iso_month();
         match last {
@@ -277,7 +284,7 @@ pub async fn new_form(State(state): State<Shared>, Query(query): Query<NewQuery>
             }
         }
     }
-    form_page(&**db, None, form, Vec::new()).await
+    form_page(&**db, None, form, errors).await
 }
 
 fn unique_violation(error: &tokio_postgres::Error) -> bool {

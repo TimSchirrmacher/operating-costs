@@ -1027,6 +1027,7 @@ pub mod sample {
                 city: "Musterstadt".into(),
                 billing_start: 6,
                 billing_months: 12,
+                sold_on: None,
             },
             units: vec![unit(1, "Wohnung 1", 9_096), unit(2, "Wohnung 2", 8_155)],
             statement: Statement {

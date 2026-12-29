@@ -887,9 +887,22 @@ async fn announces_the_deadline() {
     assert!(rows[0].starts_with(&start), "{rows:?}");
     assert!(rows[0].ends_with(&format!("abrechnungen/neu?objekt={}", h.property)));
 
+    // Den Zeitraum, der beim Verkauf läuft, rechnet der Käufer ab, die davor bleiben
+    let sell = |day: &str| {
+        s.db.run(&format!("UPDATE properties.properties SET sold_on = {day}"));
+    };
+    sell("date_trunc('year', current_date)::date");
+    assert_eq!(shown().await, rows);
+    sell(&format!("'{}-07-01'", year - 1));
+    assert_eq!(shown().await.len(), 0);
+    sell("NULL");
+
     let new = format!("/abrechnungen/neu?objekt={}", h.property);
     let form = s.get(&new).await.form("/nebenkosten/abrechnungen/neu");
     s.submit(&form).await.shows("Abrechnung angelegt.");
+    sell("current_date");
+    s.get(&new).await.shows("rechnet der Käufer ab");
+    sell("NULL");
     let page = "/abrechnungen/1";
     s.get(page).await.hides("als verschickt vermerken");
     assert!(shown().await[0].contains("0 von 2 Schreiben verschickt, 0 erzeugt."));
