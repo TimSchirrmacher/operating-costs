@@ -402,6 +402,8 @@ pub struct CostForm {
     pub von: String,
     pub bis: String,
     pub notiz: String,
+    /// Davon Arbeitskosten laut Rechnung
+    pub arbeitskosten: String,
     pub umsatz: String,
     /// "weiter": nach dem Speichern gleich den nächsten Beleg erfassen
     pub weiter: String,
@@ -419,6 +421,7 @@ struct ValidCost {
     note: String,
     transaction_id: Option<i64>,
     transaction_part: i16,
+    labor: Option<i64>,
 }
 
 impl CostForm {
@@ -433,6 +436,7 @@ impl CostForm {
             von: cost.from.iso(),
             bis: cost.to.iso(),
             notiz: cost.note.clone(),
+            arbeitskosten: cost.labor.map(amount_input).unwrap_or_default(),
             umsatz: cost
                 .transaction_id
                 .map(|t| model::transaction_key(t, cost.transaction_part))
@@ -492,6 +496,15 @@ impl CostForm {
         {
             errors.push("Das Ende der Leistung liegt vor ihrem Anfang.".into());
         }
+        let labor = formula::evaluate(&self.arbeitskosten).unwrap_or_else(|message| {
+            errors.push(format!("Arbeitskosten: {message}"));
+            None
+        });
+        if let (Some(labor), Some(amount)) = (labor, amount)
+            && (labor.abs() > amount.abs() || labor * amount < 0)
+        {
+            errors.push("Die Arbeitskosten sind höher als der Betrag.".into());
+        }
         let transaction = model::parse_transaction_key(&self.umsatz);
         match (position_id, amount, from, to) {
             (Some(position_id), Some(amount), Some(from), Some(to)) if errors.is_empty() => {
@@ -508,6 +521,7 @@ impl CostForm {
                     note: self.notiz.trim().to_owned(),
                     transaction_id: transaction.map(|(id, _)| id),
                     transaction_part: transaction.map_or(0, |(_, part)| part),
+                    labor,
                 })
             }
             _ => Err(errors),
@@ -716,9 +730,9 @@ async fn insert_cost(
         .execute(
             "INSERT INTO operating_costs.costs
                  (position_id, amount, formula, service_from, service_to, note, transaction_id,
-                  transaction_part)
+                  transaction_part, labor)
              VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6, $7,
-                     $8)
+                     $8, round($9::bigint / 100.0, 2))
              ON CONFLICT DO NOTHING",
             &[
                 &cost.position_id,
@@ -729,6 +743,7 @@ async fn insert_cost(
                 &cost.note,
                 &cost.transaction_id,
                 &cost.transaction_part,
+                &cost.labor,
             ],
         )
         .await?;
@@ -843,7 +858,8 @@ pub async fn update(
     };
     db.execute(
         "UPDATE operating_costs.costs SET position_id = $2, amount = round($3::bigint / 100.0, 2),
-             formula = $4, service_from = $5::text::date, service_to = $6::text::date, note = $7
+             formula = $4, service_from = $5::text::date, service_to = $6::text::date, note = $7,
+             labor = round($8::bigint / 100.0, 2)
          WHERE id = $1",
         &[
             &id,
@@ -853,6 +869,7 @@ pub async fn update(
             &cost.from.iso(),
             &cost.to.iso(),
             &cost.note,
+            &cost.labor,
         ],
     )
     .await?;
@@ -955,6 +972,7 @@ pub async fn take_all(
                     note: cost.note,
                     transaction_id: cost.transaction_id,
                     transaction_part: cost.transaction_part,
+                    labor: cost.labor,
                 },
                 t,
             );
@@ -1110,7 +1128,14 @@ pub async fn unignore(
 // Export und Import
 
 const COLUMNS: &[&str] = &[
-    "position", "von", "bis", "betrag", "rechnung", "notiz", "umsatz",
+    "position",
+    "von",
+    "bis",
+    "betrag",
+    "rechnung",
+    "notiz",
+    "umsatz",
+    "arbeitskosten",
 ];
 
 pub async fn export(
@@ -1143,6 +1168,7 @@ pub async fn export(
                 }
                 id => Cell::Int(id),
             },
+            Cell::Money(cost.labor),
         ]);
     }
     table.download(&query.format)
@@ -1195,6 +1221,7 @@ pub async fn import(
             ..CostForm::default()
         };
         record.set_amount("betrag", &mut form.betrag);
+        record.set_amount("arbeitskosten", &mut form.arbeitskosten);
         if let Some(rechnung) = record.text("rechnung") {
             form.betrag = rechnung;
         }
@@ -1257,6 +1284,8 @@ mod tests {
             note: String::new(),
             billing: Billing::Yearly,
             parent_id,
+            labor_kind: None,
+            labor_percent: None,
         }
     }
 

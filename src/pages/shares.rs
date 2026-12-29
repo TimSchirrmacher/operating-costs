@@ -487,6 +487,7 @@ mod tests {
             note: String::new(),
             transaction_id: None,
             transaction_part: 0,
+            labor: None,
         }
     }
 

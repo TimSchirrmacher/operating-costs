@@ -54,6 +54,41 @@
   </details>
 </div>
 
+<details class="panel" id="co2"{% if co2.is_some() %} open{% endif %}>
+  <summary>CO₂-Kosten{% if co2.is_none() %} <small>nicht aufgeteilt</small>{% endif %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Heizt das Objekt mit Gas oder Öl und steht das in der Abrechnung, trägt der Vermieter einen Teil der CO₂-Kosten (CO2KostAufG). Wie viel, hängt bei Wohngebäuden vom Ausstoß je m² ab, sonst zahlt jede Seite die Hälfte.</span><span>Haben die Mieter einen eigenen Vertrag mit dem Versorger, bleibt es bei „nicht aufteilen“. Dann fordern sie den Anteil selbst an.</span></span></span></summary>
+  <form class="stack" method="post" action="/nebenkosten/objekte/{{ property.id }}/co2">
+    <div class="fields">
+      <label>Abgerechnet wird über
+        <select name="brennstoff">
+          <option value="">nichts davon, nicht aufteilen</option>
+          <option value="gas"{% if let Some(c) = co2 %}{% if c.fuel == "gas" %} selected{% endif %}{% endif %}>Gas</option>
+          <option value="oil"{% if let Some(c) = co2 %}{% if c.fuel == "oil" %} selected{% endif %}{% endif %}>Öl</option>
+        </select>
+      </label>
+      <label>Gebäude
+        <select name="gebaeude">
+          <option value="wohnen">überwiegend Wohnungen</option>
+          <option value="andere"{% if let Some(c) = co2 %}{% if !c.residential %} selected{% endif %}{% endif %}>überwiegend anders genutzt</option>
+        </select>
+      </label>
+      <label><span>Vorgaben gegen eine Sanierung<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Zum Beispiel Denkmalschutz oder Milieuschutz (§ 9 CO2KostAufG). Stehen sie einer Verbesserung des Gebäudes oder der Heizung im Weg, halbiert sich der Anteil des Vermieters, bei beidem entfällt er. Der Nachweis gehört zu den Belegen.</span></span></span>
+        <select name="beschraenkung">
+          <option value="none">keine</option>
+          <option value="one"{% if let Some(c) = co2 %}{% if c.restriction.code() == "one" %} selected{% endif %}{% endif %}>für Gebäude oder Heizung</option>
+          <option value="both"{% if let Some(c) = co2 %}{% if c.restriction.code() == "both" %} selected{% endif %}{% endif %}>für Gebäude und Heizung</option>
+        </select>
+      </label>
+      <label><span>Verteilen wie<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Die Kostenposition mit den Heizkosten. Wer mehr Heizkosten hat, bekommt mehr gutgeschrieben.</span></span></span>
+        <select name="position">
+          <option value="">Heizkosten nach Kostenart</option>
+          {% for (position_id, name, selected) in heating %}<option value="{{ position_id }}"{% if *selected %} selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="actions"><button type="submit">Speichern</button></div>
+  </form>
+</details>
+
 <div class="split">
 <div class="panel">
   <h2>Einheiten<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Aus <a href="/objekte/">Objekte</a>. Die Wohnfläche ist der Schlüssel für die Verteilung nach m².</span></span></h2>

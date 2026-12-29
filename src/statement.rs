@@ -8,10 +8,12 @@ use serde_json::{Value, json};
 use tokio_postgres::GenericClient;
 
 use crate::{
-    calc::{self, Key, Outcome},
+    calc::{self, Key, Outcome, Part},
+    co2,
     date::Date,
     format::{euro, euro_en},
     formula,
+    labor::{self, Kind, Labor},
     model::{
         self, ContractRow, CostRow, LetterRow, MeterRow, PositionRow, Property, Sender, SplitRow,
         Statement, TenancyRow, UnitRow, is_missing_access,
@@ -53,7 +55,11 @@ pub struct View {
     pub expansion: Expansion,
     pub letters: Vec<LetterRow>,
     pub sender: Sender,
+    /// Kosten und Ergebnis der Mieter schon mit dem CO₂-Anteil des Vermieters
     pub outcome: Outcome,
+    /// Nur bei Objekten, in denen über Gas oder Öl abgerechnet wird
+    pub co2_settings: Option<co2::Settings>,
+    pub co2: Option<co2::Allocation>,
     /// Ungültige Eingaben je Schreiben, z. B. ein Einzelbetrag
     pub input_errors: BTreeMap<i32, Vec<String>>,
 }
@@ -73,6 +79,7 @@ pub struct Data {
     pub readings: Vec<calc::Reading>,
     pub letters: Vec<LetterRow>,
     pub sender: Sender,
+    pub co2_settings: Option<co2::Settings>,
 }
 
 impl View {
@@ -94,6 +101,7 @@ impl View {
             readings: source.readings,
             letters: model::letters(db, statement.id).await?,
             sender: model::sender(db).await?,
+            co2_settings: co2::settings(db, property.id).await?,
             property,
             units,
             statement,
@@ -202,6 +210,7 @@ impl View {
         let (errors, warnings) = group_checks(&data, &groups, &expansion);
         outcome.errors.extend(errors);
         outcome.warnings.extend(warnings);
+        let co2 = split_co2(&data, &included, &mut outcome);
         outcome.warnings.sort();
         outcome.warnings.dedup();
         Self {
@@ -219,6 +228,8 @@ impl View {
             letters: data.letters,
             sender: data.sender,
             outcome,
+            co2_settings: data.co2_settings,
+            co2,
             input_errors,
         }
     }
@@ -291,6 +302,100 @@ impl View {
             (_, true) => format!("{origin}, Anteil laut Bescheid"),
             (_, false) => format!("{origin}, Anteil laut {title}"),
         }
+    }
+
+    /// Arbeitskosten einer Kostenposition im Zeitraum, für eine Einordnung und einen Anteil, die
+    /// noch nicht gespeichert sein müssen
+    pub fn labor(&self, position: &PositionRow, kind: Kind) -> Labor {
+        let Some(total) = self.outcome.total(position.id) else {
+            return Labor::default();
+        };
+        labor::labor(kind, position.labor_percent, total, |cost_id| {
+            match self.receipt(cost_id) {
+                // Der Anteil an einem Beleg der Sammelposition hat keine eigene Angabe
+                Some((cost, None)) => (cost.id, cost.labor.map(|labor| (labor, cost.amount))),
+                Some((cost, Some(_))) => (cost.id, None),
+                None => (cost_id, None),
+            }
+        })
+    }
+
+    /// Steuerbescheinigung nach § 35a EStG für ein Mietverhältnis, leer ohne begünstigte Kosten
+    fn certificate(&self, part: &Part) -> Option<Value> {
+        let group = |kind: Kind| -> (Vec<Value>, i64) {
+            let mut sum = 0;
+            let rows = self
+                .positions
+                .iter()
+                .filter(|position| position.labor_kind == Some(kind))
+                .filter_map(|position| {
+                    let billed = self.outcome.total(position.id)?.billed();
+                    let share = part.line(position.id)?.share;
+                    let labor = self.labor(position, kind).amount;
+                    let own = labor::part_of(share, labor, billed);
+                    sum += own;
+                    (own != 0).then(|| {
+                        json!({
+                            "name": position.name,
+                            "gesamt": billed,
+                            "material": billed - labor,
+                            "arbeit": labor,
+                            "anteil": own,
+                        })
+                    })
+                })
+                .collect();
+            (rows, sum)
+        };
+        let (household, household_sum) = group(Kind::Household);
+        let (craft, craft_sum) = group(Kind::Craft);
+        if household.is_empty() && craft.is_empty() {
+            return None;
+        }
+        Some(json!({
+            "haushaltsnah": household,
+            "haushaltsnah_summe": household_sum,
+            "handwerker": craft,
+            "handwerker_summe": craft_sum,
+        }))
+    }
+
+    /// Aufteilung der CO₂-Kosten für ein Mietverhältnis mit allem, was § 7 Abs. 3 CO2KostAufG
+    /// im Schreiben verlangt
+    fn co2_part(&self, part: &Part) -> Option<Value> {
+        let (settings, co2) = (self.co2_settings.as_ref()?, self.co2.as_ref()?);
+        let share = co2.shares.get(&part.contract_id?)?;
+        Some(json!({
+            "brennstoff": settings.fuel,
+            "wohngebaeude": settings.residential,
+            "beschraenkung": settings.restriction.code(),
+            "emissionen": co2.emissions,
+            "flaeche": co2.area,
+            "je_flaeche": co2.specific * 10,
+            "stufe_von": co2.tier.map(|(from, _)| from),
+            "stufe_bis": co2.tier.and_then(|(_, to)| to),
+            "gekuerzt": co2.shortened,
+            "prozent_vermieter": co2.rate,
+            "prozent_mieter": labor::WHOLE - co2.rate,
+            "kosten": co2.cost,
+            "vermieter": co2.landlord,
+            "heizkosten": self.position(co2.position_id).map(|p| p.name.clone()),
+            "anteil": share.cost,
+            "anteil_vermieter": share.landlord,
+            "anteil_mieter": share.cost - share.landlord,
+            // Abzüge in der Tabelle der Kosten
+            "abzug_gesamt": -co2.landlord,
+            "abzug": -share.landlord,
+        }))
+    }
+
+    /// Ein erzeugtes Schreiben sähe heute anders aus. Neue Angaben, die es damals noch nicht gab,
+    /// zählen nur, wenn sie das Schreiben ändern.
+    pub fn is_stale(&self, letter: &LetterRow) -> bool {
+        letter.context.as_ref().is_some_and(|context| {
+            self.letter_errors(letter).is_empty()
+                && self.brief(letter).ok() != context.get("brief").cloned().map(complete)
+        })
     }
 
     pub fn unit(&self, id: i32) -> Option<&UnitRow> {
@@ -600,7 +705,61 @@ impl View {
             "hinweis": hinweis.trim(),
             "zusatz": letter.inputs.zusatz.trim(),
             "einzelbelege": self.statement.settings.einzelbelege == "ja",
+            "co2": self.co2_part(part),
+            "bescheinigung": self
+                .certificate(part)
+                .filter(|_| self.statement.settings.bescheinigung == "ja"),
         }))
+    }
+}
+
+/// Teilt die CO₂-Kosten auf und zieht den Anteil des Vermieters von den Kosten der Mieter ab. Den
+/// Leerstand trägt er ohnehin.
+fn split_co2(data: &Data, units: &[calc::Unit], outcome: &mut Outcome) -> Option<co2::Allocation> {
+    let settings = data.co2_settings.as_ref()?;
+    let statement = &data.statement;
+    if statement.from.year < co2::FIRST_YEAR {
+        return None;
+    }
+    match statement.co2.stand.as_str() {
+        "ja" => {}
+        "messdienst" => return None,
+        _ => {
+            if data.letters.iter().any(|letter| !letter.is_sent()) {
+                outcome.warnings.push(
+                    "Die CO₂-Kosten sind noch nicht aufgeteilt. Fehlt die Aufteilung im Schreiben, \
+                     dürfen die Mieter ihre Heizkosten um 3 % kürzen (§ 7 Abs. 4 CO2KostAufG)."
+                        .into(),
+                );
+            }
+            return None;
+        }
+    }
+    let allocation = co2::allocate(
+        settings,
+        &statement.co2,
+        &data.positions,
+        outcome,
+        (statement.from, statement.to),
+        units.iter().filter_map(|unit| unit.area).sum(),
+    );
+    match allocation {
+        Ok(allocation) => {
+            for part in &mut outcome.parts {
+                let share = part
+                    .contract_id
+                    .and_then(|contract| allocation.shares.get(&contract));
+                if let Some(share) = share {
+                    part.cost -= share.landlord;
+                    part.balance += share.landlord;
+                }
+            }
+            Some(allocation)
+        }
+        Err(errors) => {
+            outcome.errors.extend(errors);
+            None
+        }
     }
 }
 
@@ -711,7 +870,7 @@ pub fn complete(mut brief: Value) -> Value {
             "vorauszahlungen": { "betrag": 0, "aufstellung": "", "abweichend": false },
             "ergebnis": 0, "nachzahlung": false, "guthaben": false, "betrag": 0,
             "zahlung": "", "anpassung": null, "hinweis": "", "zusatz": "",
-            "einzelbelege": false,
+            "einzelbelege": false, "co2": null, "bescheinigung": null,
         }),
     );
     let posten = json!({
@@ -931,6 +1090,8 @@ pub mod sample {
             note: String::new(),
             billing: crate::period::Billing::Yearly,
             parent_id: None,
+            labor_kind: None,
+            labor_percent: None,
         }
     }
 
@@ -997,6 +1158,7 @@ pub mod sample {
             note: format!("Beleg {id} – Abschlag_1"),
             transaction_id: None,
             transaction_part: 0,
+            labor: None,
         };
         let meter = |id: i32, unit_id: i32| MeterRow {
             id,
@@ -1039,6 +1201,12 @@ pub mod sample {
                 unit_ids: vec![1, 2],
                 settings,
                 vacancy_direct: BTreeMap::new(),
+                co2: co2::Input {
+                    stand: "ja".into(),
+                    emissionen: "4100".into(),
+                    kosten: "268,35".into(),
+                    flaeche: String::new(),
+                },
             },
             tenancies: Vec::new(),
             contracts: vec![
@@ -1050,6 +1218,14 @@ pub mod sample {
                 position(2, "Wasser", Key::Consumption, 2),
                 position(3, "Grundsteuer", Key::Area, 1),
                 position(4, "Müll", Key::Units, 8),
+                PositionRow {
+                    labor_kind: Some(Kind::Household),
+                    ..position(8, "Gartenpflege", Key::Area, 10)
+                },
+                PositionRow {
+                    labor_kind: Some(Kind::Craft),
+                    ..position(9, "Schornsteinfeger", Key::Units, 12)
+                },
                 // Sammelposition mit zwei Unterpositionen
                 position(5, "Grundbesitzabgaben", Key::Area, 1),
                 PositionRow {
@@ -1067,6 +1243,11 @@ pub mod sample {
                 cost(3, 4, 46_152, "2025-06-01", "2026-05-31"),
                 cost(4, 5, 3_000, "2025-06-01", "2025-11-30"),
                 cost(5, 5, 3_000, "2025-12-01", "2026-05-31"),
+                cost(6, 8, 24_000, "2025-06-01", "2026-05-31"),
+                CostRow {
+                    labor: Some(6_120),
+                    ..cost(7, 9, 7_830, "2025-06-01", "2026-05-31")
+                },
             ],
             splits: vec![SplitRow {
                 id: 1,
@@ -1121,6 +1302,12 @@ pub mod sample {
                 signature: String::new(),
                 plural: false,
             },
+            co2_settings: Some(co2::Settings {
+                fuel: "gas".into(),
+                residential: true,
+                restriction: co2::Restriction::None,
+                position_id: Some(1),
+            }),
         })
     }
 
@@ -1272,7 +1459,9 @@ mod tests {
                 "Grundsteuer",
                 "Müll",
                 "Straßenreinigung",
-                "Niederschlagswasser"
+                "Niederschlagswasser",
+                "Gartenpflege",
+                "Schornsteinfeger"
             ]
         );
         assert_eq!(posten[4]["gruppe"], "Grundbesitzabgaben");
@@ -1307,6 +1496,7 @@ mod tests {
             readings: Vec::new(),
             letters: view.letters,
             sender: view.sender,
+            co2_settings: view.co2_settings,
         });
         assert!(
             view.outcome

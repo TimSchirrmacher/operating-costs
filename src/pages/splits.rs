@@ -1218,6 +1218,8 @@ async fn join(
                     note: String::new(),
                     billing: group.billing,
                     parent_id: Some(group.id),
+                    labor_kind: None,
+                    labor_percent: None,
                 });
                 return Ok(Ok(Some(id)));
             }
@@ -1416,6 +1418,8 @@ mod tests {
             note: String::new(),
             billing: Billing::Quarterly,
             parent_id,
+            labor_kind: None,
+            labor_percent: None,
         }
     }
 

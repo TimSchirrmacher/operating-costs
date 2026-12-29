@@ -61,6 +61,7 @@ pub fn router(state: Shared) -> Router<Shared> {
             "/nebenkosten/objekte/{id}/positionen/vorschlag",
             post(setup::suggest_positions),
         )
+        .route("/nebenkosten/objekte/{id}/co2", post(setup::save_co2))
         .route(
             "/nebenkosten/objekte/{id}/kategorien",
             get(mapping::page).post(mapping::save),
@@ -178,6 +179,14 @@ pub fn router(state: Shared) -> Router<Shared> {
             post(statements::save_direct),
         )
         .route(
+            "/nebenkosten/abrechnungen/{id}/co2",
+            post(statements::save_co2),
+        )
+        .route(
+            "/nebenkosten/abrechnungen/{id}/bescheinigung",
+            post(statements::save_certificate),
+        )
+        .route(
             "/nebenkosten/abrechnungen/{id}/erzeugen",
             post(statements::generate_all),
         )
@@ -208,6 +217,10 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route(
             "/nebenkosten/schreiben/{id}/verschickt",
             post(letters::mark_posted),
+        )
+        .route(
+            "/nebenkosten/schreiben/{id}/zahlung",
+            post(letters::save_payment),
         )
         .route(
             "/nebenkosten/abrechnungen/{id}/verschickt",

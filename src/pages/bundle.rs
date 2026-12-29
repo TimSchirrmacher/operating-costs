@@ -20,7 +20,7 @@ use crate::{
     date::Date,
     exchange::{Outcome, counts, upload},
     format::{parse_amount, parse_reading},
-    formula,
+    formula, labor,
     model::{
         self, Component, Content, ContractRow, Installment, MeterRow, PositionRow, Property,
         Statement, UnitRow,
@@ -229,8 +229,8 @@ async fn run(
         .query_one(
             "INSERT INTO operating_costs.statements
                  (property_id, period_from, period_to, letter_date, unit_ids, settings,
-                  vacancy_direct)
-             VALUES ($1, $2::text::date, $3::text::date, $4::text::date, $5, $6, $7)
+                  vacancy_direct, co2)
+             VALUES ($1, $2::text::date, $3::text::date, $4::text::date, $5, $6, $7, $8)
              RETURNING id",
             &[
                 &property.id,
@@ -240,6 +240,7 @@ async fn run(
                 &unit_ids,
                 &serde_json::to_value(&settings)?,
                 &serde_json::to_value(&vacancy)?,
+                &serde_json::to_value(bundle.co2.clone().unwrap_or_default())?,
             ],
         )
         .await?
@@ -511,12 +512,21 @@ async fn import_positions(
         let sort = position.reihenfolge.unwrap_or(100);
         let kind = if key == Key::Consumption { kind } else { "" };
         let billing = Billing::parse(&position.abrechnung).unwrap_or(Billing::Yearly);
+        let labor_kind = labor::Kind::parse(position.leistung.trim());
+        let labor_percent = match parse_amount(position.arbeitsanteil.as_str(), false) {
+            Ok(percent) if percent.is_none_or(|percent| percent <= labor::WHOLE) => percent,
+            _ => {
+                errors.push(&place, "arbeitsanteil: bitte Prozent zwischen 0 und 100.");
+                continue;
+            }
+        };
         let id: i32 = db
             .query_one(
                 "INSERT INTO operating_costs.positions
                      (property_id, name, key, meter_kind, meter_unit, cost_type, sort, note,
-                      billing)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+                      billing, labor_kind, labor_percent)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                         round($11::bigint / 100.0, 2)) RETURNING id",
                 &[
                     &property_id,
                     &name,
@@ -527,6 +537,8 @@ async fn import_positions(
                     &sort,
                     &position.notiz.trim(),
                     &billing.code(),
+                    &labor_kind.map(labor::Kind::code),
+                    &labor_percent,
                 ],
             )
             .await?
@@ -543,6 +555,8 @@ async fn import_positions(
             note: position.notiz.trim().to_owned(),
             billing,
             parent_id: None,
+            labor_kind,
+            labor_percent,
         });
         created += 1;
     }
@@ -779,6 +793,13 @@ async fn import_costs(
                 continue;
             }
         };
+        let labor = match formula::evaluate(cost.arbeitskosten.as_str()) {
+            Ok(labor) => labor,
+            Err(message) => {
+                errors.push(&place, format!("arbeitskosten: {message}"));
+                continue;
+            }
+        };
         let key = (position.id, from, to, amount);
         if let Some(found) = existing.iter().position(|k| *k == key) {
             existing.remove(found);
@@ -816,8 +837,9 @@ async fn import_costs(
         let id: i32 = db
             .query_one(
                 "INSERT INTO operating_costs.costs
-                     (position_id, amount, formula, service_from, service_to, note)
-                 VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6)
+                     (position_id, amount, formula, service_from, service_to, note, labor)
+                 VALUES ($1, round($2::bigint / 100.0, 2), $3, $4::text::date, $5::text::date, $6,
+                         round($7::bigint / 100.0, 2))
                  RETURNING id",
                 &[
                     &position.id,
@@ -826,6 +848,7 @@ async fn import_costs(
                     &from.iso(),
                     &to.iso(),
                     &cost.notiz.trim(),
+                    &labor,
                 ],
             )
             .await?

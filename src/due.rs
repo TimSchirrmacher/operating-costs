@@ -10,6 +10,9 @@
 //!
 //! Bei einem verkauften Objekt bleiben die Zeiträume, die vor dem Verkauf zu Ende waren. Den
 //! laufenden rechnet der Käufer ab (BGH, VIII ZR 168/03).
+//!
+//! Dazu je verschicktem Schreiben eine Zeile, bis die Nachzahlung eingegangen oder das Guthaben
+//! ausgezahlt ist (`crate::payment`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,16 +20,25 @@ use common::{
     access,
     due::{self, Row},
 };
+use tokio_postgres::GenericClient;
 
 use crate::{
     calc::Contract,
     date::Date,
+    format::euro,
     model::{self, Property, Statement},
+    payment::{self, Payment},
     web::{AppError, Shared},
 };
 
 const SCHEMA: &str = "operating_costs";
 const KIND: &str = "statement";
+const PAYMENT: &str = "payment";
+/// So lange nach dem Versand soll eine Nachzahlung da oder ein Guthaben ausgezahlt sein. Für die
+/// Nachzahlung wie der Verzug nach § 286 Abs. 3 BGB.
+const PAYMENT_DAYS: i64 = 30;
+/// Ältere Abrechnungen bekommen keine neue Aufgabe
+const PAYMENT_LIMIT: i64 = 365;
 
 /// Stand der Schreiben einer Abrechnung
 #[derive(Clone, Copy, Debug, Default)]
@@ -45,6 +57,7 @@ pub async fn refresh(state: Shared) -> Result<(), AppError> {
     // Ohne Leserecht bleibt der letzte Stand stehen
     if !access::all_readable(&**db, "rent_check", &["contracts", "amounts"]).await?
         || !access::all_readable(&**db, "properties", &["properties", "units"]).await?
+        || !payment::readable(&**db).await?
     {
         return Ok(());
     }
@@ -106,7 +119,106 @@ pub async fn refresh(state: Shared) -> Result<(), AppError> {
         let known = |end: Date| known.contains(&(property.id, end.iso()));
         rows.extend(self::rows(&property, &own, &contracts, known, today));
     }
+    rows.extend(payment_rows(&**db, today).await?);
     due::replace(&**db, SCHEMA, &rows).await
+}
+
+/// Verschicktes Schreiben mit Nachzahlung oder Guthaben
+struct Sent {
+    letter: i32,
+    tenant: String,
+    property: String,
+    from: Date,
+    to: Date,
+    on: Date,
+}
+
+async fn payment_rows(db: &impl GenericClient, today: Date) -> Result<Vec<Row>, AppError> {
+    let known: HashSet<i32> = due::known(db, SCHEMA, PAYMENT)
+        .await?
+        .into_iter()
+        .map(|(letter, _)| letter)
+        .collect();
+    let payments = payment::payments(db).await?;
+    let sent = db
+        .query(
+            "SELECT l.id, l.tenant, p.name, to_char(s.period_from, 'YYYY-MM-DD'),
+                    to_char(s.period_to, 'YYYY-MM-DD'),
+                    to_char(coalesce((l.mailed_at AT TIME ZONE 'Europe/Berlin')::date,
+                                     l.posted_on), 'YYYY-MM-DD')
+             FROM operating_costs.letters l
+             JOIN operating_costs.statements s ON s.id = l.statement_id
+             JOIN properties.properties p ON p.id = s.property_id
+             WHERE l.mailed_at IS NOT NULL OR l.posted_on IS NOT NULL
+             ORDER BY s.period_to, l.tenant, l.id",
+            &[],
+        )
+        .await?;
+    Ok(sent
+        .iter()
+        .filter_map(|row| {
+            let day = |index: usize| Date::parse(row.get(index));
+            let sent = Sent {
+                letter: row.get(0),
+                tenant: row.get(1),
+                property: row.get(2),
+                from: day(3)?,
+                to: day(4)?,
+                on: day(5)?,
+            };
+            let payment = payments.get(&sent.letter)?;
+            let recent = sent.on.days_until(today) <= PAYMENT_LIMIT;
+            (payment.is_open() && (recent || known.contains(&sent.letter)))
+                .then(|| payment_row(&sent, payment))
+        })
+        .collect())
+}
+
+fn payment_row(sent: &Sent, payment: &Payment) -> Row {
+    let who = format!("{}, {}", sent.tenant, sent.property);
+    let open = euro(payment.open().abs());
+    let whole = euro(payment.due.abs());
+    let period = period_text(sent.from, sent.to);
+    let state = if payment.open() == payment.due {
+        format!(
+            "{whole} aus der Nebenkostenabrechnung {period}, verschickt am {}.",
+            sent.on
+        )
+    } else {
+        format!(
+            "Noch {open} von {whole} aus der Nebenkostenabrechnung {period}, verschickt am {}.",
+            sent.on
+        )
+    };
+    let hint = "Erledigt sich, sobald der Umsatz in einer Kategorie mit der Kostenart Abrechnung \
+                steht. Bar Gezahltes oder Verrechnetes beim Schreiben vermerken.";
+    Row {
+        kind: PAYMENT,
+        reference: sent.letter,
+        occasion: sent.to.iso(),
+        title: if payment.is_refund() {
+            format!("Guthaben auszahlen: {who}")
+        } else {
+            format!("Nachzahlung prüfen: {who}")
+        },
+        note: format!("{state} {hint}"),
+        due: sent.on.add_days(PAYMENT_DAYS),
+        links: vec![(
+            "Schreiben",
+            format!("/nebenkosten/schreiben/{}#zahlung", sent.letter),
+        )],
+        repeat: None,
+    }
+}
+
+/// „2025“ für ein Kalenderjahr, sonst „01.06.2025 – 31.05.2026“
+fn period_text(from: Date, to: Date) -> String {
+    let whole_year = (from.month, from.day, to.month, to.day) == (1, 1, 12, 31);
+    if whole_year && from.year == to.year {
+        from.year.to_string()
+    } else {
+        format!("{from} – {to}")
+    }
 }
 
 /// Ein Lauf gleich nach einer Änderung, Fehler stehen nur im Log
@@ -217,12 +329,7 @@ fn row(
     state: &str,
     link: (&'static str, String),
 ) -> Row {
-    let whole_year = (from.month, from.day, to.month, to.day) == (1, 1, 12, 31);
-    let period = if whole_year && from.year == to.year {
-        from.year.to_string()
-    } else {
-        format!("{from} – {to}")
-    };
+    let period = period_text(from, to);
     let deadline = deadline(to);
     Row {
         kind: KIND,

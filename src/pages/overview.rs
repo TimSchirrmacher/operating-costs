@@ -8,7 +8,7 @@ use axum::extract::{Query, State};
 use super::NoticeQuery;
 use crate::{
     format::euro,
-    model,
+    model, payment,
     web::{PageResult, Shared, render},
 };
 
@@ -20,6 +20,9 @@ pub struct StatementRow {
     pub generated: i64,
     pub back: String,
     pub refund: String,
+    /// Davon nach dem Versand noch offen
+    pub back_open: String,
+    pub refund_open: String,
     pub deadline: String,
     /// "ok", "bald" oder "vorbei"
     pub deadline_state: &'static str,
@@ -73,6 +76,27 @@ pub async fn page(State(state): State<Shared>, Query(query): Query<NoticeQuery>)
         .iter()
         .map(|row| (row.get(0), (row.get(1), row.get(2), row.get(3), row.get(4))))
         .collect();
+    // Offene Nachzahlungen und Guthaben verschickter Schreiben je Abrechnung
+    let payments = payment::payments(&**db).await?;
+    let mut open: HashMap<i32, (i64, i64)> = HashMap::new();
+    for row in db
+        .query(
+            "SELECT id, statement_id FROM operating_costs.letters
+             WHERE mailed_at IS NOT NULL OR posted_on IS NOT NULL",
+            &[],
+        )
+        .await?
+    {
+        let letter: i32 = row.get(0);
+        if let Some(payment) = payments.get(&letter).filter(|payment| payment.is_open()) {
+            let sums = open.entry(row.get(1)).or_default();
+            if payment.is_refund() {
+                sums.1 -= payment.open();
+            } else {
+                sums.0 += payment.open();
+            }
+        }
+    }
     let statements = model::statements(&**db, None).await?;
     let cards = properties
         .into_iter()
@@ -85,6 +109,11 @@ pub async fn page(State(state): State<Shared>, Query(query): Query<NoticeQuery>)
                 .map(|s| {
                     let (letters, generated, back, refund) =
                         figures.get(&s.id).copied().unwrap_or_default();
+                    let (back_open, refund_open) = open.get(&s.id).copied().unwrap_or_default();
+                    let some = |amount: i64| match amount {
+                        0 => String::new(),
+                        amount => euro(amount),
+                    };
                     let deadline = s.deadline();
                     let left = today.days_until(deadline);
                     StatementRow {
@@ -93,16 +122,10 @@ pub async fn page(State(state): State<Shared>, Query(query): Query<NoticeQuery>)
                         letter_date: s.letter_date.to_string(),
                         letters,
                         generated,
-                        back: if back == 0 {
-                            String::new()
-                        } else {
-                            euro(-back)
-                        },
-                        refund: if refund == 0 {
-                            String::new()
-                        } else {
-                            euro(refund)
-                        },
+                        back: some(-back),
+                        refund: some(refund),
+                        back_open: some(back_open),
+                        refund_open: some(refund_open),
                         deadline: deadline.to_string(),
                         deadline_state: if generated == letters && letters > 0 {
                             "ok"

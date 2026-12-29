@@ -262,6 +262,8 @@ mod tests {
             note: String::new(),
             billing: crate::period::Billing::Yearly,
             parent_id: None,
+            labor_kind: None,
+            labor_percent: None,
         }
     }
 

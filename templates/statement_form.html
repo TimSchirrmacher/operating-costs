@@ -22,6 +22,7 @@
   {% endif %}
 
   {% if property.is_some() %}
+  <input type="hidden" name="bescheinigung" value="{{ form.settings.bescheinigung }}">
   <fieldset>
     <legend>Zeitraum<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Vorgeschlagen ist der Standard-Abrechnungszeitraum des Objekts, gepflegt bei den Stammdaten des Objekts unter Objekte. Höchstens zwölf Monate. Die Abrechnung muss dem Mieter spätestens zwölf Monate nach Ende des Zeitraums zugehen (§ 556 Abs. 3 BGB), sonst sind Nachzahlungen ausgeschlossen.</span></span></legend>
     <div class="fields">

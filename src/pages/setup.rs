@@ -11,7 +11,7 @@ use tokio_postgres::GenericClient;
 use super::{BASE, ConfirmForm, NoticeQuery, optional_date, redirect_with};
 use crate::{
     calc::Key,
-    filters,
+    co2, filters,
     format::{decimal, euro},
     model::{self, COST_TYPES, Category, MeterRow, PositionRow, Property, UnitRow},
     period::Billing,
@@ -378,6 +378,65 @@ struct PropertyPage {
     meter: MeterForm,
     /// Zähler aus der Zählerverwaltung
     external: bool,
+    co2: Option<co2::Settings>,
+    /// Kostenpositionen, nach denen sich die CO₂-Kosten verteilen können
+    heating: Vec<(i32, String, bool)>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Co2Form {
+    /// "gas", "oil", sonst keine Aufteilung
+    brennstoff: String,
+    /// "wohnen" oder "andere"
+    gebaeude: String,
+    beschraenkung: String,
+    position: String,
+}
+
+/// Aufteilung der CO₂-Kosten einschalten, nur für Objekte mit Gas- oder Ölheizung
+pub async fn save_co2(
+    State(state): State<Shared>,
+    Path(property_id): Path<i32>,
+    Form(form): Form<Co2Form>,
+) -> PageResult {
+    let db = state.db().await?;
+    model::property(&**db, property_id).await?;
+    let back = format!("{BASE}/objekte/{property_id}");
+    if !matches!(form.brennstoff.as_str(), "gas" | "oil") {
+        db.execute(
+            "DELETE FROM operating_costs.co2_settings WHERE property_id = $1",
+            &[&property_id],
+        )
+        .await?;
+        let message = "Gespeichert. Die CO₂-Kosten werden hier nicht aufgeteilt.";
+        return Ok(redirect_with(&back, message));
+    }
+    let position = form.position.parse::<i32>().ok();
+    let positions = model::positions(&**db, property_id).await?;
+    let position = position.filter(|id| positions.iter().any(|p| p.id == *id));
+    let restriction =
+        co2::Restriction::parse(&form.beschraenkung).unwrap_or(co2::Restriction::None);
+    db.execute(
+        "INSERT INTO operating_costs.co2_settings
+             (property_id, fuel, residential, restriction, position_id)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (property_id) DO UPDATE
+         SET fuel = excluded.fuel, residential = excluded.residential,
+             restriction = excluded.restriction, position_id = excluded.position_id",
+        &[
+            &property_id,
+            &form.brennstoff,
+            &(form.gebaeude != "andere"),
+            &restriction.code(),
+            &position,
+        ],
+    )
+    .await?;
+    Ok(redirect_with(
+        &back,
+        "Gespeichert. Emissionen und Kosten kommen in die Abrechnung unter „CO₂-Kosten“.",
+    ))
 }
 
 async fn property_page(
@@ -398,6 +457,7 @@ async fn property_page(
         external,
     } = model::meter_source(db, property_id).await?;
     let categories = model::all_categories(db).await?;
+    let co2 = co2::settings(db, property_id).await?;
     let cost_counts: std::collections::HashMap<i32, i64> = db
         .query(
             "SELECT c.position_id, count(*) FROM operating_costs.costs c
@@ -492,6 +552,15 @@ async fn property_page(
         position,
         meter,
         external,
+        heating: positions
+            .iter()
+            .filter(|p| !groups.contains(&p.id))
+            .map(|p| {
+                let chosen = co2.as_ref().and_then(|settings| settings.position_id);
+                (p.id, p.name.clone(), chosen == Some(p.id))
+            })
+            .collect(),
+        co2,
         property,
     })
 }

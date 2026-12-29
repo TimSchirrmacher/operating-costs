@@ -10,14 +10,16 @@ use axum::{
 };
 use serde::Deserialize;
 
-use super::{BASE, Fields, NoticeQuery, PostedForm, field, quantity, redirect_with};
+use super::{BASE, Fields, NoticeQuery, PostedForm, field, parse_date, quantity, redirect_with};
 use crate::{
     calc::Key,
     date::Date,
     filters,
-    format::euro,
+    format::{amount_input, euro},
+    formula,
     mail::{self, MailForm, Summary},
     model::{self, LetterInput, LetterRow},
+    payment,
     statement::{self, View},
     web::{AppError, PageResult, Shared, render},
 };
@@ -70,7 +72,51 @@ struct Page {
     recorded: bool,
     mail: MailView,
     status: MailStatus,
+    payment: Option<PaymentView>,
     today: String,
+}
+
+/// Stand der Nachzahlung oder des Guthabens
+pub struct PaymentView {
+    /// „Nachzahlung 120,00 €“
+    title: String,
+    chip: (&'static str, String),
+    /// Umsätze: Buchungstag, von oder an wen, Betrag
+    transfers: Vec<(String, String, String)>,
+    /// Von Hand vermerkt: „10.08.2026: 50,00 € bar gezahlt“
+    manual: String,
+    is_open: bool,
+    /// Offener Betrag für das Formular
+    open: String,
+    ways: &'static [(&'static str, &'static str)],
+}
+
+fn payment_view(payment: &payment::Payment) -> PaymentView {
+    let kind = if payment.is_refund() {
+        "Guthaben"
+    } else {
+        "Nachzahlung"
+    };
+    PaymentView {
+        title: format!("{kind} {}", euro(payment.due.abs())),
+        chip: payment.chip(),
+        transfers: payment
+            .transfers
+            .iter()
+            .map(|(date, who, amount)| (date.clone(), who.clone(), euro(*amount)))
+            .collect(),
+        manual: payment.manual.as_ref().map_or_else(String::new, |manual| {
+            format!(
+                "{}: {} {}",
+                manual.on,
+                euro(manual.amount),
+                payment::way_label(&manual.how)
+            )
+        }),
+        is_open: payment.is_open(),
+        open: amount_input(payment.open().abs()),
+        ways: &payment::WAYS,
+    }
 }
 
 /// Formular „Per Mail senden“ auf der Seite des Schreibens
@@ -296,6 +342,26 @@ async fn page_with_mail(
                 share: euro(line.share),
             });
         }
+        if let Some((co2, share)) = view
+            .co2
+            .as_ref()
+            .and_then(|co2| Some((co2, co2.shares.get(&letter.contract_id)?)))
+        {
+            lines.push(LineRow {
+                header: false,
+                sub: false,
+                name: "CO₂-Kosten, Anteil des Vermieters".into(),
+                key: format!(
+                    "{} % von {}, Ihr Anteil nach Heizkosten",
+                    crate::format::decimal(co2.rate),
+                    euro(co2.cost)
+                ),
+                total: euro(-co2.landlord),
+                quantity_total: String::new(),
+                quantity_share: String::new(),
+                share: euro(-share.landlord),
+            });
+        }
         let settings = &view.statement.settings;
         let current = view
             .contract(letter.contract_id)
@@ -339,10 +405,6 @@ async fn page_with_mail(
             ),
         ));
     }
-    let stale = letter.context.as_ref().is_some_and(|context| {
-        view.letter_errors(letter).is_empty()
-            && view.brief(letter).ok().as_ref() != context.get("brief")
-    });
     render(&Page {
         nav: "nebenkosten",
         notice,
@@ -383,11 +445,15 @@ async fn page_with_mail(
             .add_months(1)
             .short_month(),
         generated: letter.generated.clone().unwrap_or_default(),
-        stale,
+        stale: view.is_stale(letter),
         can_record: view.announced(letter).is_some() && !view.is_recorded(letter),
         recorded: view.is_recorded(letter),
         mail,
         status,
+        payment: payment::payments(db)
+            .await?
+            .get(&letter.id)
+            .map(payment_view),
         today: model::today(db).await?.iso(),
     })
 }
@@ -451,6 +517,65 @@ pub async fn mark_posted(
     drop(db);
     crate::due::refresh_logged(&state).await;
     Ok(redirect_with(&format!("{BASE}/schreiben/{id}"), &notice))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct PaymentForm {
+    datum: String,
+    betrag: String,
+    wie: String,
+    /// "entfernen": Vermerk zurücknehmen
+    aktion: String,
+}
+
+/// Vermerkt von Hand, dass eine Nachzahlung oder ein Guthaben ohne Umsatz erledigt ist
+pub async fn save_payment(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(form): Form<PaymentForm>,
+) -> PageResult {
+    let db = state.db().await?;
+    model::letter(&**db, id).await?;
+    let back = format!("{BASE}/schreiben/{id}");
+    let (on, amount, how) = if form.aktion == "entfernen" {
+        (None, None, "")
+    } else {
+        let today = model::today(&**db).await?;
+        let on = match parse_date(&form.datum, "Erledigt am") {
+            Ok(date) if date <= today => date,
+            Ok(_) => {
+                let message = "Erledigt am: bitte ein Datum bis heute angeben.";
+                return Ok(redirect_with(&back, message));
+            }
+            Err(message) => return Ok(redirect_with(&back, &message)),
+        };
+        let amount = match formula::evaluate(&form.betrag) {
+            Ok(Some(amount)) if amount > 0 => amount,
+            Ok(_) => return Ok(redirect_with(&back, "Bitte den Betrag eintragen.")),
+            Err(message) => return Ok(redirect_with(&back, &message)),
+        };
+        let how = payment::WAYS
+            .iter()
+            .find(|(code, _)| *code == form.wie)
+            .map_or("sonst", |(code, _)| code);
+        (Some(on), Some(amount), how)
+    };
+    db.execute(
+        "UPDATE operating_costs.letters
+         SET settled_on = $2::text::date, settled_amount = round($3::bigint / 100.0, 2),
+             settled_how = $4
+         WHERE id = $1",
+        &[&id, &on.map(Date::iso), &amount, &how],
+    )
+    .await?;
+    drop(db);
+    crate::due::refresh_logged(&state).await;
+    let notice = match (on, amount) {
+        (Some(on), Some(amount)) => format!("{} am {on} als erledigt vermerkt.", euro(amount)),
+        _ => "Vermerk entfernt.".into(),
+    };
+    Ok(redirect_with(&back, &notice))
 }
 
 /// Größtes PDF im Anhang; viele Mailserver nehmen um 10 MB an

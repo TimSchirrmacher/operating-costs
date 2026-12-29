@@ -17,11 +17,15 @@ use super::{
 };
 use crate::{
     calc::Key,
+    co2,
+    compare::{self, Previous},
     date::Date,
     exchange::{Cell, Table},
     filters,
-    format::{euro, parse_amount},
+    format::{decimal, euro, parse_amount},
+    labor::{self, Kind},
     model::{self, LetterInput, LetterRow, Property, Settings, Statement, UnitRow},
+    payment,
     statement::{self, View},
     store::slug,
     web::{AppError, PageResult, Shared, render},
@@ -85,6 +89,7 @@ impl StatementForm {
                 schwelle: text("schwelle"),
                 rundung: text("rundung"),
                 einzelbelege: text("einzelbelege"),
+                bescheinigung: text("bescheinigung"),
             },
         }
     }
@@ -274,6 +279,9 @@ pub async fn new_form(State(state): State<Shared>, Query(query): Query<NewQuery>
                 form.units = last.unit_ids;
                 form.settings = last.settings;
                 form.settings.hinweis.clear();
+                if form.settings.bescheinigung.is_empty() {
+                    form.settings.bescheinigung = "ja".into();
+                }
             }
             None => {
                 form.units = units
@@ -508,6 +516,10 @@ pub struct TotalRow {
     pub check: String,
     pub tenants: String,
     pub vacancy: String,
+    /// Kosten der vorigen Abrechnung und Änderung, leer ohne
+    pub before: String,
+    pub change: String,
+    pub notable: bool,
 }
 
 pub struct PartRow {
@@ -538,6 +550,40 @@ pub struct PartRow {
     pub posted_on: String,
     pub mail_pending: bool,
     pub mail_failed: bool,
+    /// Farbe und Text zum Stand der Zahlung
+    pub payment: Option<(&'static str, String)>,
+}
+
+/// Vorige Abrechnung zum Vergleich
+pub struct PreviousView {
+    pub id: i32,
+    pub period: String,
+    /// „183 auf 366 Tage“, leer ohne Umrechnung
+    pub scaled: String,
+}
+
+/// Aufteilung der CO₂-Kosten: Eingaben und Ergebnis
+pub struct Co2View {
+    pub fuel: &'static str,
+    pub residential: bool,
+    pub input: co2::Input,
+    /// Beheizte Fläche laut Einheiten
+    pub area: String,
+    pub facts: Vec<(&'static str, String)>,
+}
+
+/// Kostenposition in der Steuerbescheinigung
+pub struct LaborRow {
+    pub position_id: i32,
+    pub name: String,
+    /// Noch nicht gespeichert, nur vorgeschlagen
+    pub suggested: bool,
+    pub kinds: Vec<(&'static str, &'static str, bool)>,
+    pub percent: String,
+    pub billed: String,
+    pub labor: String,
+    /// Belege ohne Arbeitskosten
+    pub missing: Vec<i32>,
 }
 
 pub struct MatrixRow {
@@ -580,6 +626,8 @@ struct Page {
     sum_cost: String,
     sum_tenants: String,
     sum_vacancy: String,
+    sum_before: String,
+    sum_change: String,
     parts: Vec<PartRow>,
     sum_balance_back: String,
     sum_balance_refund: String,
@@ -597,7 +645,15 @@ struct Page {
     letters: usize,
     /// Erzeugt, aber noch nicht verschickt
     unsent: usize,
+    /// Verschickt, aber noch nicht ganz gezahlt
+    open_payments: usize,
     today: String,
+    previous: Option<PreviousView>,
+    co2: Option<Co2View>,
+    labor: Vec<LaborRow>,
+    /// Positionen ohne gespeicherte Einordnung
+    unsorted: usize,
+    certificate: bool,
 }
 
 /// Abweichende Mietzeit oder Mietverhältnis nur dieser Abrechnung, für die Seite
@@ -645,12 +701,28 @@ pub async fn page(
     // Vor dem Laden abgleichen, damit die Liste den neuesten Mailversand zeigt
     let mails = crate::mail::summaries(&**db, None).await?;
     let view = View::load(&**db, id).await?;
+    let payments = payment::payments(&**db).await?;
+    let previous = Previous::load(&**db, &view).await?;
     let today = model::today(&**db).await?;
     let outcome = &view.outcome;
     let days = outcome.days;
+    // Kosten der vorigen Abrechnung, Änderung und ob sie auffällt
+    let compared = |now: i64, before: Option<i64>| {
+        let Some(before) = before else {
+            return (String::new(), String::new(), false);
+        };
+        let change = compare::change(now, before);
+        let text = match change.percent {
+            _ if change.difference == 0 => "gleich".to_owned(),
+            None => "neu".to_owned(),
+            Some(_) if now == 0 => "entfallen".to_owned(),
+            Some(percent) => format!("{:+} %", percent).replace('-', "−"),
+        };
+        (euro(before), text, change.notable)
+    };
 
     let mut totals = Vec::new();
-    let (mut sum_cost, mut sum_tenants, mut sum_vacancy) = (0, 0, 0);
+    let (mut sum_cost, mut sum_tenants, mut sum_vacancy, mut sum_before) = (0, 0, 0, 0);
     for position in &view.positions {
         if view.groups.contains(&position.id) {
             let (mut cost, mut tenants, mut vacancy) = (0, 0, 0);
@@ -662,6 +734,12 @@ pub async fn page(
                 }
             }
             let unallocated = view.unallocated(position.id);
+            let before = previous.as_ref().map(|p| {
+                view.children(position.id)
+                    .map(|child| p.cost(child.id))
+                    .sum()
+            });
+            let (before, change, _) = compared(cost, before);
             totals.push(TotalRow {
                 header: true,
                 sub: false,
@@ -680,12 +758,18 @@ pub async fn page(
                 } else {
                     euro(vacancy)
                 },
+                before,
+                change,
+                notable: false,
             });
             continue;
         }
+        let before = previous.as_ref().map(|p| p.cost(position.id));
         let Some(total) = outcome.total(position.id) else {
             continue;
         };
+        sum_before += before.unwrap_or(0);
+        let (before, change, notable) = compared(total.billed(), before);
         sum_cost += total.billed();
         sum_tenants += total.tenants;
         sum_vacancy += total.vacancy;
@@ -710,12 +794,33 @@ pub async fn page(
             } else {
                 euro(total.vacancy)
             },
+            before,
+            change,
+            notable,
+        });
+    }
+    let (sum_before, sum_change, _) = compared(sum_cost, previous.as_ref().map(|_| sum_before));
+    if let Some(co2) = &view.co2 {
+        sum_tenants -= co2.deducted();
+        totals.push(TotalRow {
+            header: false,
+            sub: false,
+            name: "CO₂-Kosten, Anteil des Vermieters".into(),
+            key: "wie die Heizkosten".into(),
+            cost: String::new(),
+            quantity: String::new(),
+            check: String::new(),
+            tenants: euro(-co2.deducted()),
+            vacancy: String::new(),
+            before: String::new(),
+            change: String::new(),
+            notable: false,
         });
     }
 
     let mut parts = Vec::new();
     let (mut back, mut refund) = (0, 0);
-    let (mut ready, mut generated) = (0, 0);
+    let (mut ready, mut generated, mut open_payments) = (0, 0, 0);
     for part in &outcome.parts {
         let letter = part.contract_id.and_then(|c| view.letter_for(c));
         let tenant = part
@@ -751,12 +856,11 @@ pub async fn page(
             })
             .unwrap_or_default();
         // Veraltet: das Schreiben sähe heute anders aus als beim Erzeugen
-        let stale = letter.is_some_and(|l| {
-            l.context.as_ref().is_some_and(|context| {
-                view.letter_errors(l).is_empty()
-                    && view.brief(l).ok().as_ref() != context.get("brief")
-            })
-        });
+        let stale = letter.is_some_and(|l| view.is_stale(l));
+        let payment = letter
+            .filter(|l| l.is_sent())
+            .and_then(|l| payments.get(&l.id));
+        open_payments += usize::from(payment.is_some_and(payment::Payment::is_open));
         if let Some(l) = letter {
             if l.generated.is_some() {
                 generated += 1;
@@ -807,6 +911,7 @@ pub async fn page(
             mail_failed: letter
                 .and_then(|l| mails.get(&l.id))
                 .is_some_and(|m| !m.failed.is_empty()),
+            payment: payment.map(payment::Payment::chip),
         });
     }
 
@@ -841,6 +946,21 @@ pub async fn page(
             })
         })
         .collect();
+    if let Some(co2) = &view.co2 {
+        matrix.push(MatrixRow {
+            name: "CO₂-Kosten, Anteil des Vermieters".into(),
+            cells: outcome
+                .parts
+                .iter()
+                .map(|part| {
+                    part.contract_id
+                        .and_then(|contract| co2.shares.get(&contract))
+                        .map_or_else(String::new, |share| euro(-share.landlord))
+                })
+                .collect(),
+            total: euro(-co2.deducted()),
+        });
+    }
     matrix.push(MatrixRow {
         name: "Kosten".into(),
         cells: outcome.parts.iter().map(|p| euro(p.cost)).collect(),
@@ -972,6 +1092,53 @@ pub async fn page(
         })
         .collect();
 
+    // Steuerbescheinigung: Sammelpositionen zählen mit ihren Unterpositionen
+    let labor: Vec<LaborRow> = view
+        .positions
+        .iter()
+        .filter(|p| !view.groups.contains(&p.id))
+        .filter_map(|position| {
+            let total = outcome.total(position.id)?;
+            let kind = position
+                .labor_kind
+                .unwrap_or_else(|| labor::suggest(&position.name, position.cost_type));
+            let labor = view.labor(position, kind);
+            Some(LaborRow {
+                position_id: position.id,
+                name: position.name.clone(),
+                suggested: position.labor_kind.is_none(),
+                kinds: Kind::ALL
+                    .into_iter()
+                    .map(|k| (k.code(), k.label(), k == kind))
+                    .collect(),
+                percent: quantity(position.labor_percent),
+                billed: euro(total.billed()),
+                labor: if kind == Kind::None {
+                    String::new()
+                } else {
+                    euro(labor.amount)
+                },
+                missing: labor.missing,
+            })
+        })
+        .collect();
+
+    let certificate = view.statement.settings.bescheinigung == "ja";
+    let mut warnings = outcome.warnings.clone();
+    // In die Bescheinigung kommt nur, was geprüft ist
+    let missing: Vec<&str> = labor
+        .iter()
+        .filter(|row| row.suggested && !row.labor.is_empty())
+        .map(|row| row.name.as_str())
+        .collect();
+    if certificate && !missing.is_empty() && view.letters.iter().any(|l| !l.is_sent()) {
+        warnings.push(format!(
+            "Steuerbescheinigung: Bitte unten die Vorschläge prüfen und speichern, bis dahin fehlt \
+             dort {}.",
+            missing.join(", ")
+        ));
+    }
+
     let deadline = view.statement.deadline();
     render(&Page {
         nav: "nebenkosten",
@@ -983,7 +1150,7 @@ pub async fn page(
         deadline: deadline.to_string(),
         deadline_late: today.days_until(deadline) <= 60 && generated < view.letters.len(),
         errors: outcome.errors.clone(),
-        warnings: outcome.warnings.clone(),
+        warnings,
         sender_missing: !view.sender.is_complete(),
         totals,
         sum_cost: euro(sum_cost),
@@ -1008,9 +1175,180 @@ pub async fn page(
             .iter()
             .filter(|l| l.generated.is_some() && !l.is_sent())
             .count(),
+        open_payments,
         today: today.iso(),
         property: view.property.clone(),
+        previous: previous.map(|p| PreviousView {
+            id: p.id,
+            scaled: p
+                .scaled_from
+                .map(|from| format!("{from} auf {days} Tage"))
+                .unwrap_or_default(),
+            period: p.period,
+        }),
+        sum_before,
+        sum_change,
+        co2: co2_view(&view),
+        unsorted: labor.iter().filter(|row| row.suggested).count(),
+        labor,
+        certificate,
     })
+}
+
+/// Eingaben und Ergebnis der CO₂-Aufteilung, nur bei Objekten mit Gas oder Öl
+fn co2_view(view: &View) -> Option<Co2View> {
+    let settings = view.co2_settings.as_ref()?;
+    if view.statement.from.year < co2::FIRST_YEAR {
+        return None;
+    }
+    let mut facts = Vec::new();
+    if let Some(co2) = &view.co2 {
+        if let Some((from, to)) = co2.tier {
+            let limit = to.map_or_else(|| "oder mehr".into(), |to| format!("bis unter {to}"));
+            facts.push((
+                "Ausstoß im Zeitraum",
+                format!("{} kg CO₂ je m²", decimal(co2.specific * 10)),
+            ));
+            facts.push((
+                "Stufe",
+                if co2.shortened {
+                    format!("{from} {limit} kg im Jahr, für den kürzeren Zeitraum anteilig")
+                } else {
+                    format!("{from} {limit} kg im Jahr")
+                },
+            ));
+        }
+        let restricted = match co2.restriction {
+            co2::Restriction::None => "",
+            co2::Restriction::One => ", halbiert wegen der Beschränkung (§ 9)",
+            co2::Restriction::Both => ", keine Aufteilung wegen der Beschränkungen (§ 9)",
+        };
+        facts.push((
+            "Vermieter",
+            format!(
+                "{} % = {}{restricted}",
+                decimal(co2.rate),
+                euro(co2.landlord)
+            ),
+        ));
+        facts.push((
+            "Mieter",
+            format!(
+                "{} % = {}",
+                decimal(labor::WHOLE - co2.rate),
+                euro(co2.cost - co2.landlord)
+            ),
+        ));
+    }
+    let area: i64 = view
+        .units
+        .iter()
+        .filter(|unit| view.statement.unit_ids.contains(&unit.id))
+        .filter_map(|unit| unit.area)
+        .sum();
+    Some(Co2View {
+        fuel: settings.fuel_label(),
+        residential: settings.residential,
+        input: view.statement.co2.clone(),
+        area: decimal(area),
+        facts,
+    })
+}
+
+/// Speichert die Angaben zu den CO₂-Kosten des Zeitraums. Ob sie reichen, sagt die Abrechnung.
+pub async fn save_co2(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(input): Form<co2::Input>,
+) -> PageResult {
+    let db = state.db().await?;
+    let input = co2::Input {
+        stand: match input.stand.as_str() {
+            stand @ ("ja" | "messdienst") => stand.to_owned(),
+            _ => String::new(),
+        },
+        emissionen: input.emissionen.trim().to_owned(),
+        kosten: input.kosten.trim().to_owned(),
+        flaeche: input.flaeche.trim().to_owned(),
+    };
+    let updated = db
+        .execute(
+            "UPDATE operating_costs.statements SET co2 = $2, updated_at = now() WHERE id = $1",
+            &[&id, &serde_json::to_value(&input)?],
+        )
+        .await?;
+    if updated == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(redirect_with(
+        &format!("{BASE}/abrechnungen/{id}"),
+        "CO₂-Kosten gespeichert. Schon erzeugte Schreiben bitte neu erzeugen.",
+    ))
+}
+
+/// Einordnung der Kostenpositionen für die Steuerbescheinigung. Sie gilt für alle Abrechnungen des
+/// Objekts, das Beilegen nur für diese.
+pub async fn save_certificate(
+    State(state): State<Shared>,
+    Path(id): Path<i32>,
+    Form(fields): Form<Fields>,
+) -> PageResult {
+    let mut db = state.db().await?;
+    let statement = model::statement(&**db, id).await?;
+    let positions = model::positions(&**db, statement.property_id).await?;
+    let back = format!("{BASE}/abrechnungen/{id}");
+    let mut rows = Vec::new();
+    for position in &positions {
+        let Some(kind) = Kind::parse(field(&fields, &format!("art_{}", position.id))) else {
+            continue;
+        };
+        let percent = field(&fields, &format!("anteil_{}", position.id));
+        let percent = percent.trim().trim_end_matches('%').trim();
+        match parse_amount(percent, false) {
+            Ok(value) if value.is_none_or(|value| value <= labor::WHOLE) => {
+                // Bei nicht begünstigten Kosten sagt der Anteil nichts
+                rows.push((position.id, kind, value.filter(|_| kind != Kind::None)));
+            }
+            _ => {
+                let message = format!(
+                    "Nicht gespeichert. {}: Bitte den Anteil der Arbeitskosten in Prozent \
+                     zwischen 0 und 100 angeben.",
+                    position.name
+                );
+                return Ok(redirect_with(&back, &message));
+            }
+        }
+    }
+    let mut settings = statement.settings;
+    settings.bescheinigung = if field(&fields, "beilegen") == "ja" {
+        "ja".into()
+    } else {
+        "nein".into()
+    };
+    let tx = db.transaction().await?;
+    for (position, kind, percent) in &rows {
+        tx.execute(
+            "UPDATE operating_costs.positions
+             SET labor_kind = $2, labor_percent = round($3::bigint / 100.0, 2)
+             WHERE id = $1",
+            &[position, &kind.code(), percent],
+        )
+        .await?;
+    }
+    tx.execute(
+        "UPDATE operating_costs.statements SET settings = $2, updated_at = now() WHERE id = $1",
+        &[&id, &serde_json::to_value(&settings)?],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(redirect_with(
+        &back,
+        if settings.bescheinigung == "ja" {
+            "Gespeichert. Die Steuerbescheinigung liegt neu erzeugten Schreiben bei."
+        } else {
+            "Gespeichert. Die Schreiben bleiben ohne Steuerbescheinigung."
+        },
+    ))
 }
 
 /// „Als verschickt vermerken“ für alle erzeugten Schreiben, die noch nicht verschickt sind

@@ -11,10 +11,11 @@ fn file() -> Value {
         "von": "2024-01-01", "bis": "2024-12-31", "datum": "2025-03-01",
         "einheiten": ["EG", "og"],
         "einstellungen": { "gruss": "Freundliche Grüße", "schwelle": 100 },
+        "co2": { "stand": "messdienst", "kosten": "12*3" },
         "positionen": [
             { "name": "Grundsteuer", "schluessel": "area", "kostenart": 1, "reihenfolge": 10 },
             { "name": "Müllabfuhr", "schluessel": "Wohneinheiten", "reihenfolge": 20,
-              "abrechnung": "half_yearly" },
+              "abrechnung": "half_yearly", "leistung": "craft", "arbeitsanteil": "35,5" },
             { "name": "Wasser", "schluessel": "consumption", "zaehlerart": "Wasser",
               "reihenfolge": 30 },
             { "name": "Heizkosten", "schluessel": "direct", "reihenfolge": 40 }
@@ -23,7 +24,8 @@ fn file() -> Value {
             { "position": "Grundsteuer", "von": "2024-01-01", "bis": "2024-12-31",
               "betrag": 1000 },
             { "position": "Müllabfuhr", "von": "2024-01-01", "bis": "2024-12-31",
-              "betrag": "366,00", "rechnung": "183*2", "notiz": "zwei Raten" },
+              "betrag": "366,00", "rechnung": "183*2", "notiz": "zwei Raten",
+              "arbeitskosten": 120.5 },
             { "position": "Wasser", "von": "2024-01-01", "bis": "2024-12-31", "betrag": "500" }
         ],
         "zaehler": [
@@ -94,6 +96,9 @@ async fn imports_a_whole_statement() {
     // Export, löschen, wieder einlesen: nichts geht verloren, nichts kommt doppelt
     let export = "/nebenkosten/abrechnungen/1/datei";
     let first = s.browser.get(export).await.json();
+    assert_eq!(first["co2"]["kosten"], "12*3");
+    assert_eq!(first["positionen"][1]["arbeitsanteil"], "35,50");
+    assert_eq!(first["belege"][1]["arbeitskosten"], "120,50");
     s.db.run("DELETE FROM operating_costs.statements");
     let page = import(&s, h.property, &first).await;
     page.shows("Kostenpositionen: 4 schon vorhanden.")
@@ -116,6 +121,10 @@ async fn imports_a_whole_statement() {
     page.shows("Zähler in den Nebenkosten: 2 neu;")
         .shows("3 nur in dieser Abrechnung");
     assert_eq!(sums(&other).await, SUMS);
+    let exported = other.browser.get(export).await.json();
+    for field in ["co2", "positionen", "belege"] {
+        assert_eq!(exported[field], first[field], "{field}");
+    }
 }
 
 #[tokio::test]
@@ -229,6 +238,12 @@ async fn a_wrong_file_changes_nothing() {
             "Das Ende der Leistung liegt vor ihrem Anfang.",
         ),
         ("/belege/0/betrag", json!(null), "Der Betrag fehlt."),
+        ("/belege/0/arbeitskosten", json!("viel"), "arbeitskosten:"),
+        (
+            "/positionen/0/arbeitsanteil",
+            json!(120),
+            "bitte Prozent zwischen 0 und 100.",
+        ),
         ("/belege/0/betrag", json!("1.2.3"), "Beleg 1 (Grundsteuer)"),
         (
             "/belege/0/aufteilung",

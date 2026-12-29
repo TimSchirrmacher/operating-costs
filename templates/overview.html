@@ -13,7 +13,7 @@
     <li><b>Belege</b> mit Leistungszeitraum erfassen, direkt aus den Umsätzen oder von Hand.</li>
     <li><b>Zählerstände</b> eintragen, wenn nach Verbrauch verteilt wird.</li>
     <li><b>Abrechnung</b> für den Zeitraum anlegen, Einzelbeträge wie Heizkosten eintragen, prüfen.</li>
-    <li><b>Schreiben</b> als PDF erzeugen. Eine neue Vorauszahlung landet auf Wunsch in der Eingangskontrolle.</li>
+    <li><b>Schreiben</b> als PDF erzeugen und verschicken. Zahlungen findet die Seite in den Umsätzen, was fehlt, steht als „offen“ dabei.</li>
   </ol>
 </div>
 
@@ -54,8 +54,8 @@
         <td class="nowrap"><a href="/nebenkosten/abrechnungen/{{ s.id }}">{{ s.period }}</a></td>
         <td>{{ s.letter_date }}</td>
         <td>{% if s.letters > 0 && s.generated == s.letters %}<span class="chip ok">alle {{ s.letters }} erzeugt</span>{% else %}{{ s.generated }} von {{ s.letters }} erzeugt{% endif %}</td>
-        <td class="num">{{ s.back }}</td>
-        <td class="num">{{ s.refund }}</td>
+        <td class="num">{{ s.back }}{% if !s.back_open.is_empty() %}<div class="small late">offen {{ s.back_open }}</div>{% endif %}</td>
+        <td class="num">{{ s.refund }}{% if !s.refund_open.is_empty() %}<div class="small late">offen {{ s.refund_open }}</div>{% endif %}</td>
         <td class="nowrap">{% if s.deadline_state == "vorbei" %}<span class="chip late">abgelaufen {{ s.deadline }}</span>{% else if s.deadline_state == "bald" %}<span class="chip late">bis {{ s.deadline }}</span>{% else %}bis {{ s.deadline }}{% endif %}</td>
       </tr>
     {% endfor %}

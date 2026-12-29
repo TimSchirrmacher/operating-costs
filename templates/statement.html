@@ -34,7 +34,7 @@
 
 <div class="panel">
   <div class="toolbar">
-    <h2>Mieter <small>{{ generated }} von {{ letters }} Schreiben erzeugt, {{ ready }} ohne Fehler</small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">„Veraltet“: Belege, Ablesungen oder Eingaben haben sich seit dem Erzeugen geändert. Einfach neu erzeugen.</span></span></h2>
+    <h2>Mieter <small>{{ generated }} von {{ letters }} Schreiben erzeugt, {{ ready }} ohne Fehler{% if open_payments > 0 %}, {{ open_payments }} noch nicht bezahlt{% endif %}</small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">„Veraltet“: Belege, Ablesungen oder Eingaben haben sich seit dem Erzeugen geändert. Einfach neu erzeugen.</span></span></h2>
     <div class="actions">
       <form method="post" action="/nebenkosten/abrechnungen/{{ id }}/erzeugen"><button type="submit"{% if ready == 0 %} disabled{% endif %}>Alle Schreiben erzeugen</button></form>
       {% if open_takeovers > 0 %}<form method="post" action="/nebenkosten/abrechnungen/{{ id }}/hinterlegen"><button type="submit" class="secondary" title="Trägt die neuen Vorauszahlungen als Sollmiete in die Eingangskontrolle ein">{% if open_takeovers == 1 %}Neue Vorauszahlung{% else %}{{ open_takeovers }} neue Vorauszahlungen{% endif %} in Eingangskontrolle übernehmen</button></form>{% endif %}
@@ -52,7 +52,7 @@
         <td class="nowrap">{{ p.period }}{% if p.partial %} <span class="chip">anteilig</span>{% endif %}{% if !p.origin.is_empty() %} <span class="chip">{{ p.origin }}</span>{% endif %}</td>
         <td class="num">{{ p.cost }}</td>
         <td class="num">{{ p.prepayments }}</td>
-        <td class="num nowrap">{% if p.kind == "nach" %}<b>{{ p.balance }}</b>{% else %}{{ p.balance }}{% endif %}</td>
+        <td class="num nowrap">{% if p.kind == "nach" %}<b>{{ p.balance }}</b>{% else %}{{ p.balance }}{% endif %}{% if let Some((color, text)) = p.payment %}<div class="small"><a class="chip {{ color }}" href="/nebenkosten/schreiben/{{ p.letter_id.unwrap_or_default() }}#zahlung">{{ text }}</a></div>{% endif %}</td>
         <td class="small">{{ p.adjustment }}{% if p.recorded %} <span class="chip ok">eingetragen</span>{% else if !p.takeover.is_empty() %}
           <form method="post" action="/nebenkosten/abrechnungen/{{ id }}/hinterlegen"><input type="hidden" name="schreiben" value="{{ p.letter_id.unwrap_or_default() }}"><button type="submit" class="secondary" title="{{ p.takeover }} in die Eingangskontrolle eintragen">Übernehmen</button></form>{% endif %}</td>
         <td class="small">
@@ -150,26 +150,77 @@
 </details>
 
 <div class="panel">
-  <h2>Kostenpositionen</h2>
+  <h2>Kostenpositionen{% if let Some(p) = previous %} <small>Vorjahr: <a href="/nebenkosten/abrechnungen/{{ p.id }}">{{ p.period }}</a></small><span class="help" tabindex="0">?<span class="help-text" role="tooltip">Vorjahr ist die letzte Abrechnung davor.{% if !p.scaled.is_empty() %} Sie ist von {{ p.scaled }} umgerechnet, damit beide gleich lang zählen.{% endif %} Markiert ist, was sich um mindestens 20 % und 50 € geändert hat.</span></span>{% endif %}</h2>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Position</th><th>Schlüssel</th><th class="num">Gesamt</th><th class="num">Menge</th><th class="num">Mieter</th><th class="num">Leerstand</th></tr></thead>
+    <thead><tr><th>Position</th><th>Schlüssel</th><th class="num">Gesamt</th>{% if previous.is_some() %}<th class="num">Vorjahr</th><th class="num">Änderung</th>{% endif %}<th class="num">Menge</th><th class="num">Mieter</th><th class="num">Leerstand</th></tr></thead>
     <tbody>
     {% for t in totals %}
       <tr{% if t.header %} class="group"{% endif %}>
         <td{% if t.sub %} class="sub"{% endif %}>{{ t.name }}</td>
         <td>{{ t.key }}</td>
         <td class="num">{{ t.cost }}</td>
+        {% if previous.is_some() %}<td class="num muted">{{ t.before }}</td><td class="num nowrap">{% if t.notable %}<span class="chip late">{{ t.change }}</span>{% else %}{{ t.change }}{% endif %}</td>{% endif %}
         <td class="num">{{ t.quantity }}{% if !t.check.is_empty() %}<div class="small muted">{{ t.check }}</div>{% endif %}</td>
         <td class="num">{{ t.tenants }}</td>
         <td class="num">{{ t.vacancy }}</td>
       </tr>
     {% endfor %}
     </tbody>
-    <tfoot><tr><td colspan="2">Summe</td><td class="num">{{ sum_cost }}</td><td></td><td class="num">{{ sum_tenants }}</td><td class="num">{{ sum_vacancy }}</td></tr></tfoot>
+    <tfoot><tr><td colspan="2">Summe</td><td class="num">{{ sum_cost }}</td>{% if previous.is_some() %}<td class="num">{{ sum_before }}</td><td class="num nowrap">{{ sum_change }}</td>{% endif %}<td></td><td class="num">{{ sum_tenants }}</td><td class="num">{{ sum_vacancy }}</td></tr></tfoot>
   </table>
   </div>
 </div>
+
+{% if let Some(c) = co2 %}
+<details class="panel" id="co2"{% if c.input.stand != "messdienst" %} open{% endif %}>
+  <summary>CO₂-Kosten{% if c.input.stand == "messdienst" %} <small>vom Messdienst aufgeteilt</small>{% else if c.input.stand.is_empty() %} <span class="chip late">offen</span>{% endif %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Die Rechnungen des Lieferanten nennen Emissionen und CO₂-Kosten ({{ c.fuel }}). Reicht eine Rechnung über den Zeitraum hinaus, nur den Teil eintragen, etwa <code>4210*300/365</code>.</span><span>Der Anteil des Vermieters wird jedem Mieter im Verhältnis seiner Heizkosten abgezogen und im Schreiben erklärt. Hat der Messdienst ihn schon abgezogen, steht das in seiner Heizkostenabrechnung.</span></span></span></summary>
+  <form class="stack" method="post" action="/nebenkosten/abrechnungen/{{ id }}/co2">
+    <div class="fields">
+      <label>Aufteilung
+        <select name="stand">
+          <option value="">noch offen</option>
+          <option value="ja"{% if c.input.stand == "ja" %} selected{% endif %}>hier aufteilen</option>
+          <option value="messdienst"{% if c.input.stand == "messdienst" %} selected{% endif %}>hat der Messdienst schon abgezogen</option>
+        </select>
+      </label>
+      {% if c.residential %}<label>Emissionen in kg CO₂ <input class="amount" name="emissionen" value="{{ c.input.emissionen }}" inputmode="decimal"></label>{% endif %}
+      <label>CO₂-Kosten in € <input class="amount" name="kosten" value="{{ c.input.kosten }}" inputmode="decimal"></label>
+      {% if c.residential %}<label>Beheizte Wohnfläche in m² <input class="amount" name="flaeche" value="{{ c.input.flaeche }}" inputmode="decimal" placeholder="{{ c.area }}"></label>{% endif %}
+    </div>
+    {% if !c.facts.is_empty() %}<dl class="facts">{% for (fact, value) in c.facts %}<dt>{{ fact }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>{% endif %}
+    <div class="actions"><button type="submit">CO₂-Kosten speichern</button></div>
+  </form>
+</details>
+{% endif %}
+
+{% if !labor.is_empty() %}
+<details class="panel" id="bescheinigung"{% if certificate && unsorted > 0 %} open{% endif %}>
+  <summary>Steuerbescheinigung für die Mieter{% if !certificate %} <small>liegt nicht bei</small>{% else if unsorted > 0 %} <span class="chip late">{{ unsorted }} prüfen</span>{% else %} <small>liegt den Schreiben bei</small>{% endif %}<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Mieter können Arbeitskosten für haushaltsnahe Dienstleistungen und Handwerker absetzen (§ 35a EStG). Material, Müllabfuhr, Ablesung und Verwaltung zählen nicht. Die Arbeitskosten der Heizung bescheinigt meist der Messdienst.</span><span>Der Anteil gilt für Belege ohne eigene Arbeitskosten. Leer zählt eine Dienstleistung ganz, bei Handwerkern nur, was am Beleg steht. Die Einordnung gilt für alle Abrechnungen des Objekts.</span></span></span></summary>
+  <form method="post" action="/nebenkosten/abrechnungen/{{ id }}/bescheinigung">
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Position</th><th>Leistung</th><th class="num">Arbeitsanteil in %</th><th class="num">Kosten</th><th class="num">Arbeitskosten</th></tr></thead>
+      <tbody>
+      {% for l in labor %}
+        <tr>
+          <td><a href="/nebenkosten/positionen/{{ l.position_id }}">{{ l.name }}</a>{% if l.suggested %} <span class="chip">Vorschlag</span>{% endif %}</td>
+          <td><select class="kind" name="art_{{ l.position_id }}" aria-label="Leistung {{ l.name }}">{% for (value, label, selected) in l.kinds %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+          <td class="num"><input class="amount" name="anteil_{{ l.position_id }}" value="{{ l.percent }}" inputmode="decimal" aria-label="Arbeitsanteil {{ l.name }}"></td>
+          <td class="num">{{ l.billed }}</td>
+          <td class="num">{{ l.labor }}{% if !l.missing.is_empty() %}<div class="small">fehlt bei {% for cost in l.missing %}<a href="/nebenkosten/kosten/{{ cost }}">Beleg {{ loop.index }}</a>{% if !loop.last %}, {% endif %}{% endfor %}</div>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="actions">
+      <label class="check"><input type="checkbox" name="beilegen" value="ja"{% if certificate %} checked{% endif %}> Den Schreiben beilegen</label>
+      <button type="submit">Bescheinigung speichern</button>
+    </div>
+  </form>
+</details>
+{% endif %}
 
 <details class="panel">
   <summary>Verteilung je Mieter und Position</summary>

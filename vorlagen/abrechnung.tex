@@ -57,23 +57,26 @@ Da Sie die Wohnung nur während eines Teils des Abrechnungszeitraums gemietet ha
 <% endif %>
 
 \bigskip
-{\small
-\begin{tabular}{@{}llrrrr@{}}
+{\small\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xlrrrr@{}}
 \toprule
  & & \multicolumn{2}{c}{Verteilung} & \multicolumn{2}{c}{Kosten} \\
 \cmidrule(lr){3-4}\cmidrule(l){5-6}
-Kostenposition & Schlüssel & Gesamt & Anteil Einheit & Gesamt & Ihr Anteil \\
+Kostenposition & Schlüssel & Gesamt & Einheit & Gesamt & Ihr Anteil \\
 \midrule
 <% for p in brief.posten %>
 <% if p.gruppe_anfang %>
-\textit{<< p.gruppe >>} & \textit{aufgeteilt laut Bescheid} & & & \textit{<< p.gruppe_gesamt|euro >>} & \textit{<< p.gruppe_anteil|euro >>} \\
+\textit{<< p.gruppe >>} & \multicolumn{3}{l}{\textit{aufgeteilt laut Bescheid}} & \textit{<< p.gruppe_gesamt|euro >>} & \textit{<< p.gruppe_anteil|euro >>} \\
 <% endif %>
 <% if p.gruppe %>\quad <% endif %><< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
 <% endfor %>
+<% if brief.co2 and brief.co2.abzug_gesamt %>
+CO\textsubscript{2}-Kosten, Anteil des Vermieters & \multicolumn{3}{l}{wie << brief.co2.heizkosten >>} & << brief.co2.abzug_gesamt|euro >> & << brief.co2.abzug|euro >> \\
+<% endif %>
 \midrule
 \multicolumn{5}{@{}l}{Ihr Anteil der Betriebskosten} & \textbf{<< brief.kosten|euro >>} \\
 \bottomrule
-\end{tabular}}
+\end{tabularx}}
 
 \bigskip
 \begin{tabular}{@{}lr@{}}
@@ -87,9 +90,37 @@ Ihr Anteil der tatsächlichen Betriebskosten & << brief.kosten|euro >> \\
 << brief.zahlung|absaetze >>
 <% endif %>
 
+<% if brief.co2 %>
+
+\bigskip
+{\small
+\textbf{Aufteilung der CO\textsubscript{2}-Kosten nach dem Kohlendioxidkostenaufteilungsgesetz}\par\nopagebreak
+\smallskip
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+<% if brief.co2.wohngebaeude %>
+Emissionen laut Rechnungen des Lieferanten (<< "Heizöl" if brief.co2.brennstoff == "oil" else "Erdgas" >>) & << brief.co2.emissionen|zahl >>~kg CO\textsubscript{2} \\
+Beheizte Wohnfläche & << brief.co2.flaeche|zahl >>~m² \\
+Emissionen je m² im Abrechnungszeitraum & << brief.co2.je_flaeche|zahl >>~kg CO\textsubscript{2} \\
+Einstufung: << brief.co2.stufe_von >><% if brief.co2.stufe_bis is not none %> bis unter << brief.co2.stufe_bis >><% else %> oder mehr<% endif %>~kg CO\textsubscript{2} je m² und Jahr<% if brief.co2.gekuerzt %>, für den kürzeren Zeitraum anteilig<% endif %> & Vermieter << brief.co2.prozent_vermieter|zahl >>~\%, Mieter << brief.co2.prozent_mieter|zahl >>~\% \\
+<% else %>
+Nichtwohngebäude & Vermieter << brief.co2.prozent_vermieter|zahl >>~\%, Mieter << brief.co2.prozent_mieter|zahl >>~\% \\
+<% endif %>
+CO\textsubscript{2}-Kosten laut Rechnungen des Lieferanten & << brief.co2.kosten|euro >> \\
+Ihr Anteil daran im Verhältnis Ihrer Heizkosten & << brief.co2.anteil|euro >> \\
+\quad davon trägt der Vermieter, oben abgezogen & << brief.co2.anteil_vermieter|euro >> \\
+\quad davon tragen Sie & << brief.co2.anteil_mieter|euro >> \\
+\end{tabularx}\par
+<% if brief.co2.beschraenkung == "one" %>
+Öffentlich-rechtliche Vorgaben stehen einer Verbesserung des Gebäudes oder der Heizung entgegen. Der Anteil des Vermieters ist deshalb halbiert (§~9 Abs.~1 CO2KostAufG).\par
+<% elif brief.co2.beschraenkung == "both" %>
+Öffentlich-rechtliche Vorgaben stehen einer Verbesserung des Gebäudes und der Heizung entgegen. Die CO\textsubscript{2}-Kosten werden deshalb nicht aufgeteilt (§~9 Abs.~2 CO2KostAufG).\par
+<% endif %>
+}
+<% endif %>
+
 \bigskip
 {\footnotesize
-\textbf{Erläuterung der Umlageschlüssel}\par
+\textbf{Erläuterung der Umlageschlüssel}\par\nopagebreak
 <% if "area" in brief.schluessel_arten %>
 m² Wohnfläche: Kosten $\times$ Ihre Wohnfläche $\div$ Wohnfläche aller Einheiten der Abrechnung<% if brief.mietzeit.anteilig %>, dazu $\times$ Ihre Tage $\div$ Tage des Abrechnungszeitraums<% endif %>.\par
 <% endif %>
@@ -111,7 +142,7 @@ Kosten mit einem Leistungszeitraum über den Abrechnungszeitraum hinaus zählen 
 
 \bigskip
 {\footnotesize
-\textbf{Belege im Abrechnungszeitraum}\par
+\textbf{Belege im Abrechnungszeitraum}\par\nopagebreak
 \begin{tabularx}{\linewidth}{@{}p{2.8cm}Xlrr@{}}
 \toprule
 Kostenposition & Beleg & Leistungszeitraum & Betrag & im Zeitraum \\
@@ -123,5 +154,57 @@ Kostenposition & Beleg & Leistungszeitraum & Betrag & im Zeitraum \\
 <% endfor %>
 \bottomrule
 \end{tabularx}}
+<% endif %>
+<% if brief.bescheinigung %>
+<# Steuerbescheinigung nach dem Muster in Anlage 2 des BMF-Schreibens vom 09.11.2016 #>
+
+\clearpage
+{\Large\bfseries Bescheinigung nach §~35a EStG\par}
+\smallskip
+Anlage zur Betriebskostenabrechnung << brief.zeitraum.von|datum >> -- << brief.zeitraum.bis|datum >>
+
+\bigskip
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+Vermieter: & << absender.name >>, << absender.strasse >>, << absender.plz >> << absender.ort >> \\
+Mieter: & << brief.mieter >> \\
+Objekt: & << brief.objekt.anschrift >> \\
+Wohnung: & << brief.einheit >> \\
+Mietzeit im Zeitraum: & << brief.mietzeit.von|datum >> -- << brief.mietzeit.bis|datum >> \\
+\end{tabularx}
+
+\bigskip
+In den abgerechneten Betriebskosten sind folgende Aufwendungen enthalten:
+<% for teil in [("Haushaltsnahe Dienstleistungen (§~35a Abs.~2 Satz~1 Alternative~2 EStG)"|safe, brief.bescheinigung.haushaltsnah, brief.bescheinigung.haushaltsnah_summe), ("Handwerkerleistungen (§~35a Abs.~3 EStG)"|safe, brief.bescheinigung.handwerker, brief.bescheinigung.handwerker_summe)] %>
+<% if teil[1] %>
+
+\bigskip
+\textbf{<< teil[0] >>}\par\nopagebreak
+\smallskip
+{\small
+\begin{tabularx}{\linewidth}{@{}Xrrrr@{}}
+\toprule
+ & & nicht begünstigt, & & Ihr Anteil der \\
+Bezeichnung & Gesamtbetrag & etwa Material & Arbeitskosten & Arbeitskosten \\
+\midrule
+<% for p in teil[1] %>
+<< p.name >> & << p.gesamt|euro >> & << p.material|euro >> & << p.arbeit|euro >> & << p.anteil|euro >> \\
+<% endfor %>
+\midrule
+\multicolumn{4}{@{}l}{Summe Ihrer Anteile} & \textbf{<< teil[2]|euro >>} \\
+\bottomrule
+\end{tabularx}}
+<% endif %>
+<% endfor %>
+
+\bigskip
+Arbeitskosten sind auch Maschinen- und Fahrtkosten, jeweils mit Umsatzsteuer.
+
+Die Entscheidung darüber, welche Positionen im Rahmen der Einkommensteuererklärung berücksichtigt werden können, obliegt ausschließlich der zuständigen Finanzbehörde.
+
+\bigskip
+<< absender.ort >>, << brief.datum|datum_lang >>
+
+\bigskip
+<< absender.unterschrift|zeilen >>
 <% endif %>
 \end{letter}

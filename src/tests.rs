@@ -4,8 +4,10 @@
 mod bundle;
 mod costs;
 mod notices;
+mod payments;
 mod setup;
 mod statements;
+mod tax_co2;
 
 use common::{
     config::LetterConfig,

@@ -21,6 +21,7 @@
 .chip.ok { background: var(--ok); }
 .chip.late { background: var(--late); }
 td input, td select { width: 100%; min-width: 80px; }
+td select.kind { min-width: 200px; }
 input.amount { text-align: right; font-variant-numeric: tabular-nums; }
 h1 small, h2 small { font-weight: 400; font-size: 13px; color: var(--muted); }
 .panel h2:first-child { margin-top: 0; }

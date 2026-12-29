@@ -58,6 +58,24 @@
 </div>
 </div>
 
+{% if let Some(p) = payment %}
+<div class="panel" id="zahlung">
+  <h2>{{ p.title }} <span class="chip {{ p.chip.0 }}">{{ p.chip.1 }}</span><span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Gesucht wird ein Jahr lang nach dem Datum des Schreibens: Umsätze in einer Kategorie mit der Kostenart Abrechnung, erkannt an IBAN, Name und Betrag, sonst die Miete zusammen mit dem Betrag.</span><span>Steht die Zahlung nicht in den Umsätzen, lässt sie sich hier vermerken. Solange etwas offen ist, erinnert eine <a href="/aufgaben/">Aufgabe</a> daran, 30 Tage nach dem Versand.</span></span></span></h2>
+  {% if !p.transfers.is_empty() %}
+  <dl class="facts">{% for (date, who, amount) in p.transfers %}<dt>{{ date }}</dt><dd>{{ amount }}{% if !who.is_empty() %} <span class="muted">· {{ who }}</span>{% endif %}</dd>{% endfor %}</dl>
+  {% endif %}
+  {% if !p.manual.is_empty() %}
+  <form class="actions" method="post" action="/nebenkosten/schreiben/{{ id }}/zahlung"><span>{{ p.manual }}</span> <button type="submit" class="secondary" name="aktion" value="entfernen">Vermerk entfernen</button></form>
+  {% else if p.is_open %}
+  <form class="actions" method="post" action="/nebenkosten/schreiben/{{ id }}/zahlung">
+    <label class="inline">Betrag in € <input class="amount" name="betrag" value="{{ p.open }}" inputmode="decimal" required></label>
+    <label class="inline">Am <input type="date" name="datum" value="{{ today }}" max="{{ today }}" required></label>
+    <label class="inline">Wie <select name="wie">{% for (value, label) in p.ways %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+    <button type="submit" class="secondary">Als erledigt vermerken</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 {% include "mail_status.html" %}
 {% if !generated.is_empty() %}
 <details class="panel mail-form"{% if !mail.errors.is_empty() %} open{% endif %}>

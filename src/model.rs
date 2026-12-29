@@ -10,7 +10,9 @@ use tokio_postgres::{GenericClient, Row};
 
 use crate::{
     calc::{self, Key},
+    co2,
     date::Date,
+    labor,
     period::Billing,
     split::Known,
     web::AppError,
@@ -427,6 +429,10 @@ pub struct PositionRow {
     pub billing: Billing,
     /// Sammelposition, deren Belege auch auf diese Position aufgeteilt werden
     pub parent_id: Option<i32>,
+    /// Art in der Steuerbescheinigung, `None` = noch nicht eingeordnet
+    pub labor_kind: Option<labor::Kind>,
+    /// Anteil der Arbeitskosten in Hundertstel Prozent, für Belege ohne eigene Angabe
+    pub labor_percent: Option<i64>,
 }
 
 /// Sammelpositionen: Positionen mit Unterpositionen
@@ -497,7 +503,8 @@ pub async fn positions(
                     coalesce((SELECT array_agg(pc.category_id ORDER BY pc.category_id)
                               FROM operating_costs.position_categories pc
                               WHERE pc.position_id = p.id), '{}'),
-                    p.sort, p.note, p.billing, p.parent_id
+                    p.sort, p.note, p.billing, p.parent_id, p.labor_kind,
+                    round(p.labor_percent * 100)::bigint
              FROM operating_costs.positions p
              LEFT JOIN operating_costs.positions g ON g.id = p.parent_id
              WHERE p.property_id = $1
@@ -521,6 +528,8 @@ pub async fn positions(
             note: row.get(8),
             billing: Billing::parse(row.get(9)).unwrap_or(Billing::Yearly),
             parent_id: row.get(10),
+            labor_kind: row.get::<_, Option<&str>>(11).and_then(labor::Kind::parse),
+            labor_percent: row.get(12),
         })
         .collect())
 }
@@ -553,6 +562,8 @@ pub struct CostRow {
     pub note: String,
     pub transaction_id: Option<i64>,
     pub transaction_part: i16,
+    /// Davon Arbeitskosten laut Rechnung, für die Steuerbescheinigung
+    pub labor: Option<i64>,
 }
 
 impl CostRow {
@@ -578,7 +589,8 @@ pub async fn costs(db: &impl GenericClient, property_id: i32) -> Result<Vec<Cost
         .query(
             "SELECT c.id, c.position_id, round(c.amount * 100)::bigint, c.formula,
                     to_char(c.service_from, 'YYYY-MM-DD'), to_char(c.service_to, 'YYYY-MM-DD'),
-                    c.note, c.transaction_id, c.transaction_part
+                    c.note, c.transaction_id, c.transaction_part,
+                    round(c.labor * 100)::bigint
              FROM operating_costs.costs c
              JOIN operating_costs.positions p ON p.id = c.position_id
              WHERE p.property_id = $1
@@ -598,6 +610,7 @@ pub async fn costs(db: &impl GenericClient, property_id: i32) -> Result<Vec<Cost
                 note: row.get(6),
                 transaction_id: row.get(7),
                 transaction_part: row.get(8),
+                labor: row.get(9),
             })
         })
         .collect()
@@ -1404,6 +1417,9 @@ pub struct Settings {
     pub rundung: String,
     /// "ja": Einzelbelege im Schreiben aufführen
     pub einzelbelege: String,
+    /// "ja": Steuerbescheinigung (§ 35a EStG) beilegen, "nein" abgewählt, leer bei Abrechnungen
+    /// von vorher
+    pub bescheinigung: String,
 }
 
 impl Settings {
@@ -1420,6 +1436,7 @@ impl Settings {
             schwelle: "120,00".into(),
             rundung: "5,00".into(),
             einzelbelege: String::new(),
+            bescheinigung: "ja".into(),
             ..Self::default()
         }
         .with_english_defaults()
@@ -1502,6 +1519,7 @@ pub struct Statement {
     pub unit_ids: Vec<i32>,
     pub settings: Settings,
     pub vacancy_direct: VacancyDirect,
+    pub co2: co2::Input,
 }
 
 impl Statement {
@@ -1517,7 +1535,7 @@ impl Statement {
 
 const STATEMENT_COLUMNS: &str = "id, property_id, to_char(period_from, 'YYYY-MM-DD'),
     to_char(period_to, 'YYYY-MM-DD'), to_char(letter_date, 'YYYY-MM-DD'), unit_ids, settings,
-    vacancy_direct";
+    vacancy_direct, co2";
 
 fn statement_from(row: &Row) -> Result<Statement, AppError> {
     Ok(Statement {
@@ -1531,6 +1549,7 @@ fn statement_from(row: &Row) -> Result<Statement, AppError> {
             .unwrap_or_default()
             .with_english_defaults(),
         vacancy_direct: serde_json::from_value(row.get(7)).unwrap_or_default(),
+        co2: serde_json::from_value(row.get(8)).unwrap_or_default(),
     })
 }
 

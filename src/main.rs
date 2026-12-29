@@ -1,12 +1,16 @@
 mod bescheid;
 mod bundle;
 mod calc;
+mod co2;
+mod compare;
 mod due;
 mod formula;
+mod labor;
 mod mail;
 mod model;
 mod pages;
 mod parts;
+mod payment;
 mod period;
 mod split;
 mod statement;
@@ -36,6 +40,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_scan_attempts.sql"),
     include_str!("../migrations/0012_mail_returned.sql"),
     include_str!("../migrations/0013_due.sql"),
+    include_str!("../migrations/0014_tax_co2_payments.sql"),
 ];
 
 fn main() -> ExitCode {

@@ -14,7 +14,9 @@ use serde_json::{Map, Value};
 
 use crate::{
     calc::{Key, Outcome},
+    co2,
     format::amount_input,
+    labor,
     model::{self, MeterRow, Settings, vacancy_key},
     split,
     statement::View,
@@ -81,6 +83,9 @@ pub struct Bundle {
     /// Texte und Einstellungen wie im Formular der Abrechnung; fehlende gelten wie bei einer
     /// neuen Abrechnung
     pub einstellungen: Map<String, Value>,
+    /// Eingaben zu den CO₂-Kosten, wie im Formular der Abrechnung
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub co2: Option<co2::Input>,
     pub positionen: Vec<Position>,
     pub belege: Vec<Cost>,
     pub zaehler: Vec<Meter>,
@@ -141,6 +146,12 @@ pub struct Position {
     /// Sammelposition, deren Belege auch auf diese Position aufgeteilt werden
     #[serde(skip_serializing_if = "String::is_empty")]
     pub teil_von: String,
+    /// Steuerbescheinigung: "household" (haushaltsnah), "craft" (Handwerker) oder "none"
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub leistung: String,
+    /// Anteil der Arbeitskosten in Prozent, für Belege ohne eigene Angabe
+    #[serde(skip_serializing_if = "Text::is_empty")]
+    pub arbeitsanteil: Text,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -157,6 +168,9 @@ pub struct Cost {
     pub rechnung: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notiz: String,
+    /// Davon Arbeitskosten laut Rechnung
+    #[serde(skip_serializing_if = "Text::is_empty")]
+    pub arbeitskosten: Text,
     /// Bei Sammelpositionen die Beträge der Unterpositionen; was fehlt, wird nicht umgelegt
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aufteilung: Vec<CostShare>,
@@ -326,6 +340,8 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             notiz: p.note.clone(),
             abrechnung: p.billing.code().into(),
             teil_von: p.parent_id.map(&position_name).unwrap_or_default(),
+            leistung: p.labor_kind.map_or("", labor::Kind::code).into(),
+            arbeitsanteil: p.labor_percent.map(Text::cents).unwrap_or_default(),
         })
         .collect();
     let belege = view
@@ -339,6 +355,7 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             betrag: Text::cents(c.amount),
             rechnung: c.formula.clone(),
             notiz: c.note.clone(),
+            arbeitskosten: c.labor.map(Text::cents).unwrap_or_default(),
             aufteilung: split::find(&c.calc(), &view.known)
                 .filter(|_| view.groups.contains(&c.position_id))
                 .map(|found| {
@@ -464,6 +481,7 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             .map(|id| view.unit_name(*id))
             .collect(),
         einstellungen,
+        co2: Some(statement.co2.clone()).filter(|co2| *co2 != co2::Input::default()),
         positionen,
         belege,
         zaehler,

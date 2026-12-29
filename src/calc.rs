@@ -278,7 +278,7 @@ impl Outcome {
 }
 
 /// Ganzzahlige Division, kaufmännisch gerundet
-fn round_div(numerator: i128, denominator: i128) -> i64 {
+pub fn round_div(numerator: i128, denominator: i128) -> i64 {
     if denominator == 0 {
         return 0;
     }

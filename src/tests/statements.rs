@@ -12,13 +12,13 @@ use common::testing::{Form, Page, TestDb, latex};
 /// | Müllabfuhr 366 € je Einheit | 183,00 | 91,00 | 15,50 | 76,50 |
 /// | Wasser 500 € für 125 m³ | 320,00 | 80,00 | 0,00 | 100,00 |
 /// | Heizkosten als Einzelbetrag | 700,00 | 300,00 | 20,00 | 250,00 |
-struct Year {
-    house: House,
-    statement: i32,
-    heating: i32,
+pub(super) struct Year {
+    pub(super) house: House,
+    pub(super) statement: i32,
+    pub(super) heating: i32,
 }
 
-async fn year(s: &Service) -> Year {
+pub(super) async fn year(s: &Service) -> Year {
     let house = house(&s.db);
     let p = house.property;
     let tax = s.position(
@@ -86,15 +86,15 @@ async fn year(s: &Service) -> Year {
 }
 
 impl Year {
-    fn at(&self, path: &str) -> String {
+    pub(super) fn at(&self, path: &str) -> String {
         format!("/nebenkosten/abrechnungen/{}{path}", self.statement)
     }
 
-    async fn page(&self, s: &Service) -> Page {
+    pub(super) async fn page(&self, s: &Service) -> Page {
         s.browser.get(&self.at("")).await.ok()
     }
 
-    fn letter(&self, s: &Service, contract: i32) -> i32 {
+    pub(super) fn letter(&self, s: &Service, contract: i32) -> i32 {
         s.db.get(&format!(
             "SELECT id FROM operating_costs.letters
              WHERE statement_id = {} AND contract_id = {contract}",
@@ -108,7 +108,7 @@ impl Year {
         s.get(&path).await.form(&format!("/nebenkosten{path}"))
     }
 
-    async fn tex(&self, s: &Service, contract: i32) -> String {
+    pub(super) async fn tex(&self, s: &Service, contract: i32) -> String {
         let path = format!("/nebenkosten/schreiben/{}/tex", self.letter(s, contract));
         let page = s.browser.get(&path).await;
         assert_eq!(page.header("content-type"), "text/plain; charset=utf-8");

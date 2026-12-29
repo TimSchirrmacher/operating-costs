@@ -138,6 +138,8 @@ mod tests {
             note: String::new(),
             billing: Billing::Yearly,
             parent_id,
+            labor_kind: None,
+            labor_percent: None,
         }
     }
 
@@ -152,6 +154,7 @@ mod tests {
             note: String::new(),
             transaction_id: None,
             transaction_part: 0,
+            labor: None,
         }
     }
 
