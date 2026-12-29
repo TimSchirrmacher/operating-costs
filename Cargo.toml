@@ -38,6 +38,9 @@ opt-level = 3
 
 # Auch in den Tests, sonst dauert ein Bescheid Minuten
 [profile.dev.package]
+hayro = { opt-level = 3 }
+hayro-interpret = { opt-level = 3 }
+hayro-syntax = { opt-level = 3 }
 image = { opt-level = 3 }
 ocrs = { opt-level = 3 }
 rten = { opt-level = 3 }
