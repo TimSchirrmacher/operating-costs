@@ -137,6 +137,11 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.20.1 (2026-12-29)
+
+- Die Anmeldung verlängert sich bei Nutzung; läuft sie ab, bleiben die Eingaben auf der Seite stehen
+- Sichtbare Meldung, wenn sich ein Teil der Seite nicht laden oder speichern lässt
+
 ### 0.20.0 (2026-12-29)
 
 - Die Abrechnungsfrist (§ 556 Abs. 3 BGB) erscheint unter Aufgaben, auch ohne angelegte Abrechnung
