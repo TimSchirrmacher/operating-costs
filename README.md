@@ -137,6 +137,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.21.0 (2026-12-29)
+
+- Die Texterkennung von Belegen und Bescheiden liest auch schwarzweiße Scans (CCITT, JBIG2), gedrehte Seiten und Scans aus mehreren Ebenen
+
 ### 0.20.1 (2026-12-29)
 
 - Die Anmeldung verlängert sich bei Nutzung; läuft sie ab, bleiben die Eingaben auf der Seite stehen
