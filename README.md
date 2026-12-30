@@ -143,6 +143,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.22.1 (2026-12-30)
+
+- Menü Objekte mit Grundrisse
+
 ### 0.22.0 (2026-12-29)
 
 - Bescheinigung haushaltsnaher Dienstleistungen und Handwerkerleistungen (§ 35a EStG) als letzte Seite der Schreiben; Einordnung je Kostenposition mit Vorschlag, Arbeitskosten je Beleg oder als Anteil
