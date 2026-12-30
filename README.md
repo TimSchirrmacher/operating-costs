@@ -143,6 +143,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.22.2 (2026-12-30)
+
+- Menü, Gestaltung und gemeinsame Skripte lädt der Browser vom Service frame, ein neuer Menüpunkt braucht dieses Image nicht mehr
+
 ### 0.22.1 (2026-12-30)
 
 - Menü Objekte mit Grundrisse
