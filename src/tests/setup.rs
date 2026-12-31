@@ -500,3 +500,21 @@ async fn uses_the_meters_of_the_meters_service() {
         .ok()
         .shows("11 Kostenpositionen, 0 Zähler.");
 }
+
+/// Was der Mieter selbst mit dem Versorger abrechnet, zählt in der Abrechnung nicht mit
+#[tokio::test]
+async fn ignores_meters_with_a_contract_of_the_tenant() {
+    let s = open(TestDb::with_sample_data()).await;
+    s.db.run(
+        "INSERT INTO meters.meters (property_id, unit_id, kind, own_contract) VALUES
+             (1, 1, 'Stromzähler', true), (2, (SELECT min(id) FROM properties.units
+                                               WHERE property_id = 2), 'Stromzähler', true)",
+    );
+    s.get("/").await.shows("11 Kostenpositionen, 6 Zähler.");
+    s.get("/objekte/1").await.hides("Stromzähler");
+    // Nur solche Zähler: Das Objekt hat hier keine
+    s.get("/objekte/2").await.shows("Zähler hinzufügen");
+    // Dieses Image kann vor dem neuen von meters laufen
+    s.db.run("ALTER TABLE meters.meters DROP COLUMN own_contract");
+    s.get("/objekte/1").await.shows("Stromzähler");
+}

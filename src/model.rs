@@ -987,7 +987,9 @@ pub async fn meters_external(db: &impl GenericClient, property_id: i32) -> Resul
     }
     match db
         .query_one(
-            "SELECT EXISTS (SELECT 1 FROM meters.meters WHERE property_id = $1)",
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM meters.meters m WHERE property_id = $1 AND {BILLED})"
+            ),
             &[&property_id],
         )
         .await
@@ -998,12 +1000,16 @@ pub async fn meters_external(db: &impl GenericClient, property_id: i32) -> Resul
     }
 }
 
+/// Zähler, die der Mieter selbst mit dem Versorger abrechnet, zählen hier nicht. Die Spalte über
+/// to_jsonb, sie kam erst mit einer späteren Version von meters.
+const BILLED: &str = "NOT coalesce((to_jsonb(m) ->> 'own_contract')::boolean, false)";
+
 /// Anzahl der Zähler je Objekt, die für die Abrechnung gelten, siehe [`meter_source`]
 pub async fn meter_counts(db: &impl GenericClient) -> Result<BTreeMap<i32, i64>, AppError> {
     let mut counts = BTreeMap::new();
-    let mut tables = vec!["operating_costs.meters"];
+    let mut tables = vec!["operating_costs.meters".to_owned()];
     if readable(db, "meters", "meters").await? {
-        tables.push("meters.meters");
+        tables.push(format!("meters.meters m WHERE {BILLED}"));
     }
     for table in tables {
         let sql = format!("SELECT property_id, count(*) FROM {table} GROUP BY property_id");
@@ -1014,39 +1020,33 @@ pub async fn meter_counts(db: &impl GenericClient) -> Result<BTreeMap<i32, i64>,
     Ok(counts)
 }
 
-/// Hat die Zählerverwaltung Zähler für das Objekt, gelten deren Zähler und Stände
-/// (abgelesen, zu Stichtagen geschätzt und berechnet), sonst die eigenen. Fehlt die Leserolle
-/// `meters_reader` noch, gelten die eigenen.
-pub async fn meter_source(
+/// Zähler des Objekts in der Zählerverwaltung, leer ohne Leserolle. `billed`: ohne die, die der
+/// Mieter selbst mit dem Versorger abrechnet.
+pub async fn service_meters(
     db: &impl GenericClient,
     property_id: i32,
-) -> Result<MeterSource, AppError> {
-    let rows = if readable(db, "meters", "meters").await? {
-        match db
-            .query(
+    billed: bool,
+) -> Result<Vec<MeterRow>, AppError> {
+    if !readable(db, "meters", "meters").await? {
+        return Ok(Vec::new());
+    }
+    let rows = match db
+        .query(
+            &format!(
                 "SELECT id, unit_id, kind, name, number, to_char(installed, 'YYYY-MM-DD'),
                         to_char(removed, 'YYYY-MM-DD'), note, derived
-                 FROM meters.meters WHERE property_id = $1
-                 ORDER BY unit_id NULLS LAST, kind, installed NULLS FIRST, name, id",
-                &[&property_id],
-            )
-            .await
-        {
-            Ok(rows) => rows,
-            Err(error) if is_missing_access(&error) => Vec::new(),
-            Err(error) => return Err(error.into()),
-        }
-    } else {
-        Vec::new()
+                 FROM meters.meters m WHERE property_id = $1 AND (NOT $2 OR {BILLED})
+                 ORDER BY unit_id NULLS LAST, kind, installed NULLS FIRST, name, id"
+            ),
+            &[&property_id, &billed],
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if is_missing_access(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
     };
-    if rows.is_empty() {
-        return Ok(MeterSource {
-            meters: meters(db, property_id).await?,
-            readings: readings(db, property_id).await?,
-            external: false,
-        });
-    }
-    let meters = rows
+    Ok(rows
         .iter()
         .map(|row| MeterRow {
             id: row.get(0),
@@ -1059,7 +1059,24 @@ pub async fn meter_source(
             note: row.get(7),
             derived: row.get(8),
         })
-        .collect();
+        .collect())
+}
+
+/// Hat die Zählerverwaltung Zähler für das Objekt, gelten deren Zähler und Stände
+/// (abgelesen, zu Stichtagen geschätzt und berechnet), sonst die eigenen. Fehlt die Leserolle
+/// `meters_reader` noch, gelten die eigenen.
+pub async fn meter_source(
+    db: &impl GenericClient,
+    property_id: i32,
+) -> Result<MeterSource, AppError> {
+    let meters = service_meters(db, property_id, true).await?;
+    if meters.is_empty() {
+        return Ok(MeterSource {
+            meters: self::meters(db, property_id).await?,
+            readings: readings(db, property_id).await?,
+            external: false,
+        });
+    }
     let rows = db
         .query(
             "SELECT r.meter_id, to_char(r.read_on, 'YYYY-MM-DD'), round(r.value * 100)::bigint,

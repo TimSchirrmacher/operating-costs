@@ -912,9 +912,9 @@ async fn store_meters(
 ) -> Result<Vec<MeterRow>, AppError> {
     match store {
         MeterStore::Own => model::meters(db, property_id).await,
-        MeterStore::Service => Ok(model::meter_source(db, property_id)
+        // Alle, damit der Import keinen Zähler mit eigenem Vertrag des Mieters doppelt anlegt
+        MeterStore::Service => Ok(model::service_meters(db, property_id, false)
             .await?
-            .meters
             .into_iter()
             .filter(|m| !m.derived)
             .collect()),
