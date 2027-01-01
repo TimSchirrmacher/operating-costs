@@ -777,12 +777,8 @@ async fn sends_a_statement_by_mail() {
     let id = y.letter(&s, y.house.erika);
     let path = format!("/schreiben/{id}");
     let send = format!("/nebenkosten{path}/mail");
-    let early = [
-        ("an", "erika@example.org"),
-        ("betreff", "Test"),
-        ("text", "Test"),
-    ];
-    s.browser.post(&send, &early).await.ok();
+    let page = s.browser.post(&send, &[]).await.ok();
+    page.shows("Das PDF fehlt. Erst „Erzeugen“, dann senden.");
     assert_eq!(s.db.get::<i64>("SELECT count(*) FROM mail.messages"), 0);
 
     let mut form = y.letter_form(&s, y.house.erika).await;
@@ -790,29 +786,42 @@ async fn sends_a_statement_by_mail() {
     let page = s.submit(&form).await;
     page.shows(crate::mail::NOT_CONFIGURED);
     s.db.run("UPDATE mail.status SET configured = true");
-    let form = s.get(&path).await.form(&send);
-    assert_eq!(form.get("an"), "erika@example.org");
+    // Erst nur ein Entwurf, weiter geht es im Postfach
+    let submit = s.get(&path).await.form(&send);
     assert_eq!(
-        form.get("betreff"),
-        "Betriebskostenabrechnung 01.01.2024 – 31.12.2024"
+        s.browser.submit(&submit).await.redirect(),
+        "/mail/pruefen/1"
     );
-    assert!(form.get("text").contains("(EG, Musterhaus) als PDF."));
-    let mut wrong = form.clone();
-    wrong.set("an", "erika").set("betreff", " ").set("text", "");
-    let page = s.submit(&wrong).await;
-    page.shows("Bitte einen Betreff angeben.")
-        .shows("Bitte einen Begleittext angeben.");
-    assert_eq!(page.form(&send).get("an"), "erika");
+    let draft: Vec<String> = s.db.list(
+        "SELECT unnest(ARRAY[service || ' ' || reference || ' ' || status, origin, to_address,
+                             subject, body])
+         FROM mail.messages",
+    );
+    assert_eq!(
+        draft[..4],
+        [
+            format!("operating_costs letter:{id} draft"),
+            format!("/nebenkosten{path}"),
+            "Erika Muster <erika@example.org>".to_owned(),
+            "Betriebskostenabrechnung 01.01.2024 – 31.12.2024".to_owned(),
+        ]
+    );
+    assert!(draft[4].contains("(EG, Musterhaus) als PDF."));
+    let page = s.get(&path).await;
+    page.shows("ist noch nicht verschickt")
+        .hides("Mail ansehen und senden …");
+    assert_eq!(page.link("/mail/pruefen/"), "/mail/pruefen/1");
+    assert!(row(&y.page(&s).await, "Erika").contains("Entwurf, nicht verschickt"));
 
-    let page = s.submit(&form).await;
-    page.shows("Mail an erika@example.org liegt im Postausgang")
-        .shows("wartet");
-    assert_eq!(
-        s.db.get::<String>(
-            "SELECT service || ' ' || reference || ' ' || to_name FROM mail.messages"
-        ),
-        format!("operating_costs letter:{id} Erika Muster")
-    );
+    // Neu erzeugt: Der Entwurf mit dem alten PDF entfällt
+    s.submit(&form).await;
+    let states = || -> Vec<String> { s.db.list("SELECT status FROM mail.messages ORDER BY id") };
+    assert_eq!(states(), ["cancelled"]);
+    s.browser.submit(&submit).await.redirect();
+    s.db.run("DELETE FROM mail.messages WHERE status = 'cancelled'");
+    s.db.send_mails();
+    s.db.run("UPDATE mail.messages SET status = 'queued', sent_at = NULL");
+    s.get(&path).await.shows("wartet").shows("im Postausgang");
     assert!(row(&y.page(&s).await, "Erika").contains("Mail wartet"));
     s.db.run("UPDATE mail.messages SET status = 'failed', error = '550 unbekannt', attempts = 5");
     s.browser
@@ -840,8 +849,9 @@ async fn sends_a_statement_by_mail() {
     form.press("Speichern und PDF erzeugen");
     let page = s.submit(&form).await;
     let send = format!("/nebenkosten/schreiben/{}/mail", y.letter(&s, y.house.paul));
+    s.browser.submit(&page.form(&send)).await.redirect();
     assert_eq!(
-        page.form(&send).get("an"),
+        s.db.get::<String>("SELECT to_address FROM mail.messages WHERE status = 'draft'"),
         "paul@example.org, p.beispiel@example.org"
     );
 
@@ -850,14 +860,14 @@ async fn sends_a_statement_by_mail() {
         y.house.paul
     ));
     std::fs::remove_file(s.dir.path().join(format!("{file}.pdf"))).unwrap();
-    let page = s.submit(&page.form(&send)).await;
+    let page = s.browser.post(&send, &[]).await.ok();
     page.shows("Das PDF fehlt. Erst „Erzeugen“, dann senden.");
 
     // Ohne die Rolle bleibt der letzte Stand stehen
     s.db.lock("mail");
     let page = s.get(&path).await;
     page.shows(crate::mail::NO_MAIL).shows(&sent);
-    let page = s.browser.post(&send, &early).await.ok();
+    let page = s.browser.post(&send, &[]).await.ok();
     page.shows(crate::mail::NO_MAIL);
 }
 

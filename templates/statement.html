@@ -64,6 +64,7 @@
             {% if !p.mailed_on.is_empty() %}<div><span class="chip mailed" title="per Mail verschickt am {{ p.mailed_on }} an {{ p.mailed_to }}">per Mail {{ p.mailed_on }}</span> <span class="muted">an {{ p.mailed_to }}</span></div>{% endif %}
             {% if !p.posted_on.is_empty() %}<div><span class="chip mailed">verschickt {{ p.posted_on }}</span></div>{% endif %}
             {% if p.mail_failed %}<div><a class="chip failed" href="/nebenkosten/schreiben/{{ p.letter_id.unwrap_or_default() }}">Mail fehlgeschlagen</a></div>{% else if p.mail_pending %}<div><span class="chip off">Mail wartet</span></div>{% endif %}
+            {% if !p.mail_draft.is_empty() %}<div><a class="chip off" href="{{ p.mail_draft }}">Entwurf, nicht verschickt</a></div>{% endif %}
           {% endif %}
         </td>
       </tr>

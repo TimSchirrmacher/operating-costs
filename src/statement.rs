@@ -977,6 +977,8 @@ pub async fn generate(
             Err(message) => return Ok(Err(vec![message])),
         }
     }
+    // Am Entwurf im Postfach hängt noch das alte PDF
+    crate::mail::discard_letter(&*tx, letter.id).await?;
     state.files.save(&file, &tex, &pdf).await?;
     tx.commit().await?;
     if !old_file.is_empty()

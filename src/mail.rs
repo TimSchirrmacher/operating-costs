@@ -1,6 +1,6 @@
 //! Versand der Abrechnungen per Mail über den Service mail, wie in rent-letters. operating-costs
-//! legt die Nachricht mit dem PDF als Anhang in `mail.messages` an (Rolle `mail_client`, Verweis
-//! `letter:<id>`), mail verschickt sie über SMTP. Der Stand kommt aus `mail.messages`, der letzte
+//! legt einen Entwurf mit dem PDF als Anhang in `mail.messages` an (Rolle `mail_client`, Verweis
+//! `letter:<id>`), im Postfach sieht man ihn an und verschickt ihn. Der Stand kommt aus `mail.messages`, der letzte
 //! Versand steht zusätzlich in `operating_costs.letters` (`mailed_at`, `mailed_to`).
 //! Abgeglichen wird bei jeder Seite und jede Minute.
 
@@ -38,8 +38,8 @@ pub struct Letter<'a> {
     pub unit: String,
 }
 
-/// Vorbelegung: Empfänger, Betreff und Begleittext
-pub fn draft(letter: &Letter<'_>, sender: &Sender, to: &[String]) -> MailForm {
+/// Betreff und Begleittext des Entwurfs
+pub fn text(letter: &Letter<'_>, sender: &Sender) -> Text {
     let english = letter.language == "en";
     let greeting = letter.greeting.trim();
     let greeting = match (greeting.is_empty(), english) {
@@ -77,11 +77,7 @@ pub fn draft(letter: &Letter<'_>, sender: &Sender, to: &[String]) -> MailForm {
             ),
         )
     };
-    MailForm {
-        an: to.join(", "),
-        betreff: subject,
-        text: body,
-    }
+    Text { subject, body }
 }
 
 /// E-Mail-Adressen der Mieter eines Mietverhältnisses mit Namen: aus dem neuesten Mietvertrag
@@ -162,15 +158,15 @@ pub async fn tenant_emails(
     Ok(list)
 }
 
-/// Vorbelegte Empfänger: Mieter mit Adresse aus lease-contracts, sonst die Adressen des letzten
-/// Versands an dieses Mietverhältnis hier oder in rent-letters
+/// Vorbelegte Empfänger, Adresse und Name: Mieter mit Adresse aus lease-contracts, sonst die
+/// Adressen des letzten Versands an dieses Mietverhältnis hier oder in rent-letters
 pub async fn default_recipients(
     db: &impl GenericClient,
     contract: i32,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<(String, String)>, AppError> {
     let emails = tenant_emails(db, contract).await?;
     if !emails.is_empty() {
-        return Ok(emails.into_iter().map(|(address, _)| address).collect());
+        return Ok(emails);
     }
     let mut last: Option<String> = db
         .query_opt(
@@ -197,9 +193,11 @@ pub async fn default_recipients(
             Err(error) => return Err(error.into()),
         };
     }
-    Ok(last
-        .map(|to| to.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default())
+    let last = last.unwrap_or_default();
+    let addresses = last.split(", ").filter(|address| !address.is_empty());
+    Ok(addresses
+        .map(|address| (address.to_owned(), String::new()))
+        .collect())
 }
 
 #[cfg(test)]
@@ -218,18 +216,17 @@ mod tests {
             period: "01.01.2025 – 31.12.2025".into(),
             unit: "WE 1, Musterhaus".into(),
         };
-        let form = draft(&letter, &sender, &["a@example.org".into()]);
-        assert_eq!(form.an, "a@example.org");
+        let text = text(&letter, &sender);
         assert_eq!(
-            form.betreff,
+            text.subject,
             "Betriebskostenabrechnung 01.01.2025 – 31.12.2025"
         );
         assert!(
-            form.text
+            text.body
                 .starts_with("Sehr geehrte Frau Muster,\n\nanbei erhalten Sie meine")
         );
         assert!(
-            form.text
+            text.body
                 .ends_with("Mit freundlichen Grüßen\nTim Vermieter")
         );
     }

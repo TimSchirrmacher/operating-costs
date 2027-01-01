@@ -493,6 +493,7 @@ pub(super) async fn sync_letters(
                 &[&letter.id],
             )
             .await?;
+        crate::mail::discard_letter(db, letter.id).await?;
         if !letter.file.is_empty()
             && let Err(error) = state.files.delete(&letter.file).await
         {
@@ -550,6 +551,8 @@ pub struct PartRow {
     pub posted_on: String,
     pub mail_pending: bool,
     pub mail_failed: bool,
+    /// Seite des Entwurfs im Postfach, leer = keiner
+    pub mail_draft: String,
     /// Farbe und Text zum Stand der Zahlung
     pub payment: Option<(&'static str, String)>,
 }
@@ -911,6 +914,11 @@ pub async fn page(
             mail_failed: letter
                 .and_then(|l| mails.get(&l.id))
                 .is_some_and(|m| !m.failed.is_empty()),
+            mail_draft: letter
+                .and_then(|l| mails.get(&l.id))
+                .and_then(|m| m.drafts.first())
+                .map(crate::mail::Message::href)
+                .unwrap_or_default(),
             payment: payment.map(payment::Payment::chip),
         });
     }
@@ -1842,6 +1850,7 @@ pub async fn delete(
     )
     .await?;
     for letter in letters.iter().filter(|l| !l.file.is_empty()) {
+        crate::mail::discard_letter(&**db, letter.id).await?;
         if let Err(error) = state.files.delete(&letter.file).await {
             eprintln!("Dateien {} nicht gelöscht: {error:#}", letter.file);
         }

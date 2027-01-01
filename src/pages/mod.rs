@@ -213,7 +213,10 @@ pub fn router(state: Shared) -> Router<Shared> {
             "/nebenkosten/schreiben/{id}/hinterlegen",
             post(letters::record),
         )
-        .route("/nebenkosten/schreiben/{id}/mail", post(letters::send_mail))
+        .route(
+            "/nebenkosten/schreiben/{id}/mail",
+            post(letters::draft_mail),
+        )
         .route(
             "/nebenkosten/schreiben/{id}/verschickt",
             post(letters::mark_posted),
