@@ -639,7 +639,10 @@ impl View {
                 .collect::<Vec<_>>()
                 .join(" + ")
         };
-        let (hinweis, nachzahlung, guthaben, gruss) = self.statement.settings.texts(language);
+        let (hinweis, nachzahlung, guthaben, gruss) = self
+            .statement
+            .settings
+            .texts(language, letter.inputs.tone());
         let payment = match part.balance {
             balance if balance < 0 => nachzahlung.trim(),
             balance if balance > 0 => guthaben.trim(),
@@ -662,6 +665,7 @@ impl View {
         });
         Ok(json!({
             "sprache": language,
+            "ansprache": letter.inputs.tone().code(),
             "datum": self.statement.letter_date.iso(),
             "empfaenger": letter.inputs.empfaenger.trim(),
             "anrede": letter.inputs.anrede.trim(),
@@ -860,7 +864,7 @@ pub fn complete(mut brief: Value) -> Value {
     fill(
         &mut brief,
         &json!({
-            "sprache": "de", "datum": null, "empfaenger": "", "anrede": "", "gruss": "",
+            "sprache": "de", "ansprache": "sie", "datum": null, "empfaenger": "", "anrede": "", "gruss": "",
             "mieter": "", "einheit": "",
             "objekt": { "name": "", "anschrift": "" },
             "zeitraum": { "von": null, "bis": null, "tage": null },
@@ -1140,6 +1144,7 @@ pub mod sample {
                 },
                 // Das zweite Schreiben englisch, damit beide Vorlagen geprüft werden
                 language: if id == 2 { "en" } else { "de" }.into(),
+                informal: false,
                 local: false,
                 original: None,
             };

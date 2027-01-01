@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 pub use common::mail::*;
+use common::tone::{Addressee, Tone};
 use tokio_postgres::GenericClient;
 
 use crate::{
@@ -32,6 +33,7 @@ pub struct Letter<'a> {
     pub greeting: &'a str,
     /// "de" oder "en"
     pub language: &'a str,
+    pub tone: Tone,
     /// „01.01.2025 – 31.12.2025“
     pub period: String,
     /// „WE 1, Musterhaus“
@@ -41,12 +43,12 @@ pub struct Letter<'a> {
 /// Betreff und Begleittext des Entwurfs
 pub fn text(letter: &Letter<'_>, sender: &Sender) -> Text {
     let english = letter.language == "en";
-    let greeting = letter.greeting.trim();
-    let greeting = match (greeting.is_empty(), english) {
-        (false, _) => greeting,
-        (true, true) => "Dear Sir or Madam,",
-        (true, false) => "Sehr geehrte Damen und Herren,",
+    let tone = letter.tone;
+    let greeting = match letter.greeting.trim() {
+        "" => tone.greeting(&[], "", letter.language),
+        greeting => greeting.to_owned(),
     };
+    let closing = tone.closing(letter.language);
     let signature = if sender.signature.trim().is_empty() {
         sender.name.trim()
     } else {
@@ -62,7 +64,7 @@ pub fn text(letter: &Letter<'_>, sender: &Sender) -> Text {
         (
             format!("Operating cost statement {}", letter.period),
             format!(
-                "{greeting}\n\nplease find attached {} operating cost statement for the period {}{unit} as a PDF.\n\nYours sincerely\n{signature}",
+                "{greeting}\n\nplease find attached {} operating cost statement for the period {}{unit} as a PDF.\n\n{closing}\n{signature}",
                 if plural { "our" } else { "my" },
                 letter.period
             ),
@@ -71,7 +73,8 @@ pub fn text(letter: &Letter<'_>, sender: &Sender) -> Text {
         (
             format!("Betriebskostenabrechnung {}", letter.period),
             format!(
-                "{greeting}\n\nanbei erhalten Sie {} Betriebskostenabrechnung für den Zeitraum {}{unit} als PDF.\n\nMit freundlichen Grüßen\n{signature}",
+                "{greeting}\n\nanbei {} {} Betriebskostenabrechnung für den Zeitraum {}{unit} als PDF.\n\n{closing}\n{signature}",
+                tone.pick("erhalten Sie", "erhältst du", "erhaltet ihr"),
                 if plural { "unsere" } else { "meine" },
                 letter.period
             ),
@@ -80,13 +83,13 @@ pub fn text(letter: &Letter<'_>, sender: &Sender) -> Text {
     Text { subject, body }
 }
 
-/// E-Mail-Adressen der Mieter eines Mietverhältnisses mit Namen: aus dem neuesten Mietvertrag
-/// der Einheit in lease-contracts, wenn alle seine Nachnamen im Namen des Mietverhältnisses
-/// vorkommen (wie die Anrede in rent-letters). Leer ohne Leserolle.
-pub async fn tenant_emails(
+/// Mieter eines Mietverhältnisses mit E-Mail-Adresse: aus dem neuesten Mietvertrag der Einheit in
+/// lease-contracts, wenn alle seine Nachnamen im Namen des Mietverhältnisses vorkommen (wie die
+/// Anrede in rent-letters). Leer ohne Leserolle.
+async fn tenants(
     db: &impl GenericClient,
     contract: i32,
-) -> Result<Vec<(String, String)>, AppError> {
+) -> Result<Vec<(Addressee, String)>, AppError> {
     for table in ["leases", "lease_tenants", "tenants"] {
         if !readable(db, "lease_contracts", table).await? {
             return Ok(Vec::new());
@@ -110,7 +113,7 @@ pub async fn tenant_emails(
     };
     let rows = db
         .query(
-            "SELECT l.id, t.first_name, t.last_name, t.email
+            "SELECT l.id, t.salutation, t.first_name, t.last_name, t.email
              FROM lease_contracts.leases l
              JOIN lease_contracts.lease_tenants lt ON lt.lease_id = l.id
              JOIN lease_contracts.tenants t ON t.id = lt.tenant_id
@@ -119,29 +122,44 @@ pub async fn tenant_emails(
             &[&unit],
         )
         .await?;
-    // Je Mietvertrag: Vorname, Nachname, E-Mail-Adresse der Mieter
-    type People = Vec<(String, String, String)>;
+    type People = Vec<(Addressee, String)>;
     let mut leases: Vec<(i32, People)> = Vec::new();
     for row in &rows {
         let id: i32 = row.get(0);
-        let person = (row.get(1), row.get(2), row.get(3));
+        let person = ((row.get(1), row.get(2), row.get(3)), row.get(4));
         match leases.iter_mut().find(|(lease, _)| *lease == id) {
             Some((_, people)) => people.push(person),
             None => leases.push((id, vec![person])),
         }
     }
     let tenant = tenant.to_lowercase();
-    let people = leases
+    Ok(leases
         .into_iter()
         .map(|(_, people)| people)
         .find(|people| {
             people
                 .iter()
-                .all(|(_, last, _)| tenant.contains(&last.to_lowercase()))
+                .all(|((_, _, last), _)| tenant.contains(&last.to_lowercase()))
         })
-        .unwrap_or_default();
+        .unwrap_or_default())
+}
+
+/// Mieter für die Anrede, siehe [`tenants`]
+pub async fn addressees(
+    db: &impl GenericClient,
+    contract: i32,
+) -> Result<Vec<Addressee>, AppError> {
+    let tenants = tenants(db, contract).await?;
+    Ok(tenants.into_iter().map(|(person, _)| person).collect())
+}
+
+/// E-Mail-Adressen der Mieter mit Namen, siehe [`tenants`]
+pub async fn tenant_emails(
+    db: &impl GenericClient,
+    contract: i32,
+) -> Result<Vec<(String, String)>, AppError> {
     let mut list: Vec<(String, String)> = Vec::new();
-    for (first, last, email) in people {
+    for ((_, first, last), email) in tenants(db, contract).await? {
         let email = email.trim().to_owned();
         if !is_address(&email) {
             continue;
@@ -213,9 +231,22 @@ mod tests {
         let letter = Letter {
             greeting: "Sehr geehrte Frau Muster,",
             language: "de",
+            tone: Tone::Formal,
             period: "01.01.2025 – 31.12.2025".into(),
             unit: "WE 1, Musterhaus".into(),
         };
+        let personal = Letter {
+            greeting: "Hallo Erika,",
+            tone: Tone::Single,
+            ..Letter {
+                period: letter.period.clone(),
+                unit: String::new(),
+                ..letter
+            }
+        };
+        let body = text(&personal, &sender).body;
+        assert!(body.starts_with("Hallo Erika,\n\nanbei erhältst du meine Betriebskosten"));
+        assert!(body.ends_with("Viele Grüße\nTim Vermieter"));
         let text = text(&letter, &sender);
         assert_eq!(
             text.subject,

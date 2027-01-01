@@ -8,6 +8,7 @@ use axum::{
     http::header,
     response::{IntoResponse, Redirect},
 };
+use common::tone::Tone;
 use serde::Deserialize;
 
 use super::{BASE, Fields, NoticeQuery, PostedForm, field, parse_date, quantity, redirect_with};
@@ -62,6 +63,8 @@ struct Page {
     input: LetterInput,
     /// "de" oder "en"
     language: &'static str,
+    /// Auswahl der Ansprache: Wert und Beschriftung
+    tones: [(&'static str, &'static str); 3],
     direct: Vec<DirectInput>,
     schedule: String,
     suggestion: String,
@@ -190,6 +193,7 @@ async fn mail_text(
         &mail::Letter {
             greeting: &letter.inputs.anrede,
             language: view.language(letter),
+            tone: letter.inputs.tone(),
             period: view.statement.period(),
             unit,
         },
@@ -392,6 +396,7 @@ async fn page_for(
             .collect(),
         input: letter.inputs.clone(),
         language: view.language(letter),
+        tones: Tone::choices(),
         schedule,
         suggestion,
         default_month: view
@@ -613,21 +618,70 @@ fn inputs_from(fields: &Fields, view: &View, previous: &LetterInput) -> LetterIn
             "de" => "de".into(),
             _ => previous.sprache.clone(),
         },
+        ansprache: match text("ansprache").as_str() {
+            "" => previous.ansprache.clone(),
+            tone => Tone::parse(tone).code().into(),
+        },
     }
 }
 
-/// Speichert die Eingaben, mit `aktion=erzeugen` entsteht danach gleich das PDF
+/// Passt die vorgeschlagene Anrede an, wenn Sprache oder Ansprache gewechselt haben. Eine selbst
+/// geschriebene bleibt.
+async fn follow_tone(
+    db: &impl tokio_postgres::GenericClient,
+    view: &View,
+    letter: &mut LetterRow,
+) -> Result<(), AppError> {
+    let people = mail::addressees(db, letter.contract_id).await?;
+    let tenant = view
+        .contract(letter.contract_id)
+        .map_or(letter.tenant.as_str(), |contract| contract.tenant());
+    let greeting = letter.inputs.tone().adjusted_greeting(
+        &letter.inputs.anrede,
+        &people,
+        tenant,
+        view.language(letter),
+    );
+    if let Some(greeting) = greeting {
+        letter.inputs.anrede = greeting;
+    }
+    Ok(())
+}
+
+/// Eigene Vorlagen, die ein persönliches Schreiben trotzdem mit „Sie“ schreiben
+fn formal_templates(state: &Shared, view: &View, letter: &LetterRow) -> Vec<String> {
+    if !letter.inputs.tone().is_personal() {
+        return Vec::new();
+    }
+    let template = if view.language(letter) == "en" {
+        "abrechnung.en.tex"
+    } else {
+        "abrechnung.tex"
+    };
+    state.templates.formal_only(&[template])
+}
+
+/// Speichert die Eingaben, mit `aktion=erzeugen` entsteht danach gleich das PDF. `vorschau` zeigt
+/// nur die Seite mit den Eingaben, z. B. der Anrede zu einer anderen Ansprache.
 pub async fn save(
     State(state): State<Shared>,
     Path(id): Path<i32>,
     Form(fields): Form<Fields>,
 ) -> PageResult {
     let mut db = state.db().await?;
-    let (view, letter) = load(&**db, id).await?;
-    let inputs = inputs_from(&fields, &view, &letter.inputs);
+    let (view, mut letter) = load(&**db, id).await?;
+    let before = (view.language(&letter), letter.inputs.tone());
+    letter.inputs = inputs_from(&fields, &view, &letter.inputs);
+    let preview = field(&fields, "aktion") == "vorschau";
+    if preview || before != (view.language(&letter), letter.inputs.tone()) {
+        follow_tone(&**db, &view, &mut letter).await?;
+    }
+    if preview {
+        return page_for(&**db, &view, &letter, String::new(), Vec::new()).await;
+    }
     db.execute(
         "UPDATE operating_costs.letters SET inputs = $2 WHERE id = $1",
-        &[&id, &serde_json::to_value(&inputs)?],
+        &[&id, &serde_json::to_value(&letter.inputs)?],
     )
     .await?;
     if field(&fields, "aktion") != "erzeugen" {
@@ -638,7 +692,12 @@ pub async fn save(
     }
     let (view, letter) = load(&**db, id).await?;
     match statement::generate(&state, &mut db, &view, &letter).await? {
-        Ok(notice) => Ok(redirect_with(&format!("{BASE}/schreiben/{id}"), &notice)),
+        Ok(mut notice) => {
+            for message in formal_templates(&state, &view, &letter) {
+                notice.push_str(&format!(" {message}"));
+            }
+            Ok(redirect_with(&format!("{BASE}/schreiben/{id}"), &notice))
+        }
         Err(errors) => {
             let (view, letter) = load(&**db, id).await?;
             let mut shown = vec!["Nicht erzeugt.".to_owned()];

@@ -8,6 +8,7 @@ use axum::{
     http::header,
     response::{IntoResponse, Redirect},
 };
+use common::tone::{Tone, general_greeting};
 use serde::Deserialize;
 use tokio_postgres::GenericClient;
 
@@ -86,6 +87,12 @@ impl StatementForm {
                 text_nachzahlung_en: text("text_nachzahlung_en"),
                 text_guthaben_en: text("text_guthaben_en"),
                 gruss_en: text("gruss_en"),
+                hinweis_du: text("hinweis_du"),
+                text_nachzahlung_du: text("text_nachzahlung_du"),
+                text_guthaben_du: text("text_guthaben_du"),
+                hinweis_ihr: text("hinweis_ihr"),
+                text_nachzahlung_ihr: text("text_nachzahlung_ihr"),
+                text_guthaben_ihr: text("text_guthaben_ihr"),
                 schwelle: text("schwelle"),
                 rundung: text("rundung"),
                 einzelbelege: text("einzelbelege"),
@@ -441,22 +448,26 @@ pub(super) async fn sync_letters(
             continue;
         }
         let language = contract.language.as_str();
-        let default_salutation = if language == "en" {
-            "Dear Sir or Madam,"
+        let people = crate::mail::addressees(db, contract.id()).await?;
+        let tone = Tone::of_tenancy(contract.informal, &people, contract.tenant());
+        let greeting = if tone.is_personal() {
+            tone.greeting(&people, contract.tenant(), language)
         } else {
-            "Sehr geehrte Damen und Herren,"
+            general_greeting(language).to_owned()
         };
         let (empfaenger, anrede) = match model::last_address(db, contract.id()).await? {
-            // Die Anrede nur in derselben Sprache übernehmen
-            Some((empfaenger, anrede, last)) if last == language => (empfaenger, anrede),
-            Some((empfaenger, _, _)) => (empfaenger, default_salutation.to_owned()),
+            // Die Anrede nur in derselben Sprache und Ansprache übernehmen
+            Some(last) if last.language == language && last.tone == tone => {
+                (last.recipient, last.greeting)
+            }
+            Some(last) => (last.recipient, greeting),
             None => {
                 let place = format!("{} {}", property.postal_code, property.city);
                 let lines: Vec<&str> = [contract.tenant(), property.street.trim(), place.trim()]
                     .into_iter()
                     .filter(|line| !line.is_empty())
                     .collect();
-                (lines.join("\n"), default_salutation.to_owned())
+                (lines.join("\n"), greeting)
             }
         };
         let inputs = LetterInput {
@@ -465,6 +476,7 @@ pub(super) async fn sync_letters(
             anpassung: "auto".into(),
             hinterlegen: "ja".into(),
             sprache: language.to_owned(),
+            ansprache: tone.code().into(),
             ..LetterInput::default()
         };
         db.execute(

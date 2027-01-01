@@ -291,6 +291,100 @@ async fn writes_all_letters_and_raises_the_prepayments() {
         .shows("Keine neue Vorauszahlung zum Eintragen.");
 }
 
+/// Die Ansprache kommt vom Mietverhältnis und gilt für Anrede, Text und Mail, je Schreiben änderbar
+#[tokio::test]
+async fn addresses_tenants_personally() {
+    let s = open(TestDb::new()).await;
+    let h = house(&s.db);
+    s.db.run(&format!(
+        "INSERT INTO lease_contracts.leases (id, unit_id) OVERRIDING SYSTEM VALUE
+             VALUES (1, {ground});
+         INSERT INTO lease_contracts.tenants (id, salutation, first_name, last_name, email)
+             OVERRIDING SYSTEM VALUE
+             VALUES (1, 'Frau', 'Erika', 'Muster', 'erika@example.org');
+         INSERT INTO lease_contracts.lease_tenants VALUES (1, 1, 1);
+         UPDATE rent_check.contracts SET informal = true;
+         UPDATE rent_check.contracts SET tenant = 'Paul und Pia Beispiel' WHERE id = {paul}",
+        ground = h.ground,
+        paul = h.paul,
+    ));
+    let position = s.position(h.property, "Steuer", "area", &[("kostenart", "1")]);
+    let position = position.await;
+    s.cost(h.property, position, "3.000,00", "01.01.2024", "31.12.2024")
+        .await;
+    let new = format!("/abrechnungen/neu?objekt={}", h.property);
+    let mut form = s.get(&new).await.form("/nebenkosten/abrechnungen/neu");
+    form.set("von", "01/2024").set("bis", "12/2024");
+    s.submit(&form).await.shows("Abrechnung angelegt.");
+    let y = Year {
+        statement: s.db.get("SELECT max(id) FROM operating_costs.statements"),
+        house: h,
+        heating: 0,
+    };
+    let (erika, paul, emily) = (y.house.erika, y.house.paul, y.house.emily);
+    for (tenant, tone, greeting) in [
+        (erika, "du", "Hallo Erika,"),
+        (paul, "ihr", "Hallo Paul und Pia Beispiel,"),
+        (emily, "du", "Dear Emily Carter,"),
+    ] {
+        let form = y.letter_form(&s, tenant).await;
+        assert_eq!(
+            (form.get("ansprache"), form.get("anrede")),
+            (tone, greeting)
+        );
+    }
+    let mut form = y.letter_form(&s, paul).await;
+    form.press("Speichern und PDF erzeugen");
+    s.submit(&form).await;
+    let tex = y.tex(&s, paul).await;
+    for expected in [
+        "anbei erhaltet ihr eure Betriebskostenabrechnung",
+        "eurer Vorauszahlungen",
+        "könnt ihr",
+        "Euer Anteil",
+        "Bitte teilt mir eure aktuelle Kontonummer mit",
+    ] {
+        assert!(tex.contains(expected), "{expected} fehlt in {tex}");
+    }
+
+    // Ein Wechsel im Formular passt erst nur die Anrede auf der Seite an
+    let path = format!("/nebenkosten/schreiben/{}", y.letter(&s, erika));
+    let mut form = y.letter_form(&s, erika).await;
+    form.set("ansprache", "sie");
+    let mut fields = form.clone();
+    fields.fields.push(("aktion".into(), "vorschau".into()));
+    let preview = s.submit(&fields).await.form(&path);
+    assert_eq!(preview.get("anrede"), "Sehr geehrte Frau Muster,");
+    assert_eq!(y.letter_form(&s, erika).await.get("ansprache"), "du");
+
+    form.press("Speichern und PDF erzeugen");
+    s.submit(&form).await;
+    let tex = y.tex(&s, erika).await;
+    assert!(tex.contains("Sehr geehrte Frau Muster,"));
+    assert!(tex.contains("anbei erhalten Sie Ihre Betriebskostenabrechnung"));
+    form.set("ansprache", "du");
+    s.submit(&form).await;
+    let tex = y.tex(&s, erika).await;
+    assert!(tex.contains("Hallo Erika,") && tex.contains("anbei erhältst du deine"));
+    let leftover = ["Ihre", "Ihnen", " Sie "];
+    assert!(!leftover.iter().any(|word| tex.contains(word)), "{tex}");
+
+    // Schreiben von vor der Ansprache sagen „Sie“ und gelten nicht als veraltet
+    form.set("ansprache", "sie").set("anrede", "Guten Tag,");
+    s.submit(&form).await;
+    s.db.run(
+        "UPDATE operating_costs.letters
+         SET inputs = inputs - 'ansprache', context = context #- '{brief,ansprache}'",
+    );
+    let form = y.letter_form(&s, erika).await;
+    assert_eq!(
+        (form.get("ansprache"), form.get("anrede")),
+        ("sie", "Guten Tag,")
+    );
+    let page = s.browser.get(&path).await.ok();
+    page.hides("veraltet");
+}
+
 #[tokio::test]
 async fn later_changes_make_a_letter_outdated() {
     let s = open(TestDb::new()).await;

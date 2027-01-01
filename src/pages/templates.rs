@@ -7,6 +7,8 @@ use axum::{
     response::IntoResponse,
 };
 
+use common::tone::Tone;
+
 use super::{BASE, NoticeQuery, TEMPLATE_LIMIT, redirect_with};
 use crate::{
     builder::BuildError,
@@ -109,6 +111,17 @@ pub async fn upload(
         Ok(tex) => tex,
         Err(message) => return error(format!("{name}: {message}")),
     };
+    // Die persönliche Fassung nur auf Fehler in der Vorlage prüfen, das PDF der formellen
+    for tone in [Tone::Single, Tone::Several] {
+        let mut context = context.clone();
+        for brief in context["briefe"].as_array_mut().into_iter().flatten() {
+            brief["ansprache"] = tone.code().into();
+        }
+        let replaced = Some((name.as_str(), text.as_str()));
+        if let Err(message) = state.templates.render("rahmen.tex", &context, replaced) {
+            return error(format!("{name}: {message}"));
+        }
+    }
     match state.builder.build(&tex).await {
         Ok(_) => {}
         Err(BuildError::Latex(log)) => {

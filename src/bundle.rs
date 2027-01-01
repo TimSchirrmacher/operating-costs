@@ -226,6 +226,9 @@ pub struct Tenancy {
     pub leerstand: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub sprache: String,
+    /// "sie", "du" oder "ihr", leer = Vorgabe des Mietverhältnisses
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ansprache: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub empfaenger: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -438,6 +441,9 @@ pub fn export(view: &View, meters: &[MeterRow], readings: &[crate::calc::Reading
             leerstand: false,
             sprache: letter
                 .map(|l| view.language(l).to_owned())
+                .unwrap_or_default(),
+            ansprache: letter
+                .map(|l| l.inputs.tone().code().to_owned())
                 .unwrap_or_default(),
             empfaenger: inputs.empfaenger,
             anrede: inputs.anrede,

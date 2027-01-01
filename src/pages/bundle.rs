@@ -268,6 +268,14 @@ async fn run(
                 continue;
             }
         };
+        if !["", "sie", "du", "ihr"].contains(&tenancy.ansprache.trim()) {
+            let other = tenancy.ansprache.trim();
+            errors.push(
+                &place,
+                format!("Ansprache „{other}“: bitte sie, du oder ihr."),
+            );
+            continue;
+        }
         let key = match choose(&contracts, &used, unit_id, &tenancy.mieter, start, end) {
             Some(contract) => {
                 used.push(contract.id());
@@ -1176,6 +1184,19 @@ async fn fill_letters(
         set(&mut inputs.empfaenger, &tenancy.empfaenger);
         set(&mut inputs.anrede, &tenancy.anrede);
         set(&mut inputs.sprache, &tenancy.sprache);
+        set(&mut inputs.ansprache, &tenancy.ansprache);
+        // Ohne Anrede in der Datei gilt die vorgeschlagene, passend zur Ansprache
+        if tenancy.anrede.trim().is_empty() && inputs.tone() != letter.inputs.tone() {
+            let people = crate::mail::addressees(db, key).await?;
+            let language = if inputs.sprache == "en" { "en" } else { "de" };
+            if let Some(greeting) =
+                inputs
+                    .tone()
+                    .adjusted_greeting(&inputs.anrede, &people, &tenancy.mieter, language)
+            {
+                inputs.anrede = greeting;
+            }
+        }
         set(&mut inputs.zusatz, &tenancy.zusatz);
         for (name, value) in &tenancy.einzelbetraege {
             let Some(position) = positions.iter().find(|p| same(&p.name, name)) else {

@@ -186,13 +186,13 @@ The service charges include the following expenses:
 \begin{tabularx}{\linewidth}{@{}Xrrrr@{}}
 \toprule
  & Total & Not eligible & Labour costs & Your share \\
-Bezeichnung & Gesamtbetrag & etwa Material & Arbeitskosten & Ihr Anteil \\
+Bezeichnung & Gesamtbetrag & etwa Material & Arbeitskosten & << an("Ihr Anteil", "Mieteranteil", "Mieteranteil") >> \\
 \midrule
 <% for p in teil[1] %>
 << p.name >> & << p.gesamt|euro >> & << p.material|euro >> & << p.arbeit|euro >> & << p.anteil|euro >> \\
 <% endfor %>
 \midrule
-\multicolumn{4}{@{}l}{Sum of your shares (Summe Ihrer Anteile)} & \textbf{<< teil[2]|euro >>} \\
+\multicolumn{4}{@{}l}{Sum of your shares (<< an("Summe Ihrer Anteile", "Summe der Mieteranteile", "Summe der Mieteranteile") >>)} & \textbf{<< teil[2]|euro >>} \\
 \bottomrule
 \end{tabularx}}
 <% endif %>

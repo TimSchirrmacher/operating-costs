@@ -12,14 +12,14 @@
 \begin{letter}{<< brief.empfaenger|zeilen >>}
 \opening{<< brief.anrede >>}
 
-anbei erhalten Sie Ihre Betriebskostenabrechnung für den Zeitraum vom << brief.mietzeit.von|datum >> bis zum << brief.mietzeit.bis|datum >>.
+anbei << an("erhalten Sie Ihre", "erhältst du deine", "erhaltet ihr eure") >> Betriebskostenabrechnung für den Zeitraum vom << brief.mietzeit.von|datum >> bis zum << brief.mietzeit.bis|datum >>.
 
 <% if brief.nachzahlung %>
-Nach Berechnung aller Kosten und unter Berücksichtigung Ihrer Vorauszahlungen ergibt sich für den Abrechnungszeitraum eine \textbf{Nachzahlung in Höhe von << brief.betrag|euro >>}.
+Nach Berechnung aller Kosten und unter Berücksichtigung << an("Ihrer", "deiner", "eurer") >> Vorauszahlungen ergibt sich für den Abrechnungszeitraum eine \textbf{Nachzahlung in Höhe von << brief.betrag|euro >>}.
 <% elif brief.guthaben %>
-Nach Berechnung aller Kosten und unter Berücksichtigung Ihrer Vorauszahlungen ergibt sich für den Abrechnungszeitraum ein \textbf{Guthaben in Höhe von << brief.betrag|euro >>}.
+Nach Berechnung aller Kosten und unter Berücksichtigung << an("Ihrer", "deiner", "eurer") >> Vorauszahlungen ergibt sich für den Abrechnungszeitraum ein \textbf{Guthaben in Höhe von << brief.betrag|euro >>}.
 <% else %>
-Ihre Vorauszahlungen decken die Kosten genau. Es ergibt sich weder eine Nachzahlung noch ein Guthaben.
+<< an("Ihre", "Deine", "Eure") >> Vorauszahlungen decken die Kosten genau. Es ergibt sich weder eine Nachzahlung noch ein Guthaben.
 <% endif %>
 <% if brief.zahlung %>
 
@@ -27,14 +27,14 @@ Ihre Vorauszahlungen decken die Kosten genau. Es ergibt sich weder eine Nachzahl
 <% endif %>
 <% if brief.anpassung %>
 
-Aufgrund dieser Abrechnung << "passen wir" if absender.mehrere else "passe ich" >> Ihre monatliche Vorauszahlung auf die Betriebskosten nach §~560 Abs.~4 BGB an: Ab dem \textbf{<< brief.anpassung.ab|datum >>} beträgt sie \textbf{<< brief.anpassung.neu|euro >>} statt bisher << brief.anpassung.alt|euro >>. Bitte zahlen Sie ab dann den geänderten Betrag.
+Aufgrund dieser Abrechnung << "passen wir" if absender.mehrere else "passe ich" >> << an("Ihre", "deine", "eure") >> monatliche Vorauszahlung auf die Betriebskosten nach §~560 Abs.~4 BGB an: Ab dem \textbf{<< brief.anpassung.ab|datum >>} beträgt sie \textbf{<< brief.anpassung.neu|euro >>} statt bisher << brief.anpassung.alt|euro >>. Bitte << an("zahlen Sie", "zahle", "zahlt") >> ab dann den geänderten Betrag.
 <% endif %>
 <% if brief.zusatz %>
 
 << brief.zusatz|absaetze >>
 <% endif %>
 
-Die Belege zu dieser Abrechnung können Sie nach Absprache einsehen.
+Die Belege zu dieser Abrechnung << an("können Sie", "kannst du", "könnt ihr") >> nach Absprache einsehen.
 
 \closing{<< brief.gruss >>}
 <% if brief.hinweis %>
@@ -49,11 +49,11 @@ Die Belege zu dieser Abrechnung können Sie nach Absprache einsehen.
 Objekt: & << brief.objekt.anschrift >> \\
 Einheit: & << brief.einheit >> \\
 Mieter: & << brief.mieter >> \\
-Ihr Zeitraum: & << brief.mietzeit.von|datum >> -- << brief.mietzeit.bis|datum >> (<< brief.mietzeit.tage >> von << brief.zeitraum.tage >> Tagen) \\
+<< an("Ihr", "Dein", "Euer") >> Zeitraum: & << brief.mietzeit.von|datum >> -- << brief.mietzeit.bis|datum >> (<< brief.mietzeit.tage >> von << brief.zeitraum.tage >> Tagen) \\
 \end{tabular}
 <% if brief.mietzeit.anteilig %>
 
-Da Sie die Wohnung nur während eines Teils des Abrechnungszeitraums gemietet haben, wurden die verbrauchsunabhängigen Kosten (mit * gekennzeichnet) zeitanteilig berechnet: << brief.mietzeit.tage >> von << brief.zeitraum.tage >> Tagen.
+Da << an("Sie", "du", "ihr") >> die Wohnung nur während eines Teils des Abrechnungszeitraums gemietet << an("haben", "hast", "habt") >>, wurden die verbrauchsunabhängigen Kosten (mit * gekennzeichnet) zeitanteilig berechnet: << brief.mietzeit.tage >> von << brief.zeitraum.tage >> Tagen.
 <% endif %>
 
 \bigskip
@@ -62,7 +62,7 @@ Da Sie die Wohnung nur während eines Teils des Abrechnungszeitraums gemietet ha
 \toprule
  & & \multicolumn{2}{c}{Verteilung} & \multicolumn{2}{c}{Kosten} \\
 \cmidrule(lr){3-4}\cmidrule(l){5-6}
-Kostenposition & Schlüssel & Gesamt & Einheit & Gesamt & Ihr Anteil \\
+Kostenposition & Schlüssel & Gesamt & Einheit & Gesamt & << an("Ihr", "Dein", "Euer") >> Anteil \\
 \midrule
 <% for p in brief.posten %>
 <% if p.gruppe_anfang %>
@@ -74,14 +74,14 @@ Kostenposition & Schlüssel & Gesamt & Einheit & Gesamt & Ihr Anteil \\
 CO\textsubscript{2}-Kosten, Anteil des Vermieters & \multicolumn{3}{l}{wie << brief.co2.heizkosten >>} & << brief.co2.abzug_gesamt|euro >> & << brief.co2.abzug|euro >> \\
 <% endif %>
 \midrule
-\multicolumn{5}{@{}l}{Ihr Anteil der Betriebskosten} & \textbf{<< brief.kosten|euro >>} \\
+\multicolumn{5}{@{}l}{<< an("Ihr", "Dein", "Euer") >> Anteil der Betriebskosten} & \textbf{<< brief.kosten|euro >>} \\
 \bottomrule
 \end{tabularx}}
 
 \bigskip
 \begin{tabular}{@{}lr@{}}
-Ihre Vorauszahlungen<% if brief.vorauszahlungen.aufstellung %> (<< brief.vorauszahlungen.aufstellung >>)<% endif %> & << brief.vorauszahlungen.betrag|euro >> \\
-Ihr Anteil der tatsächlichen Betriebskosten & << brief.kosten|euro >> \\
+<< an("Ihre", "Deine", "Eure") >> Vorauszahlungen<% if brief.vorauszahlungen.aufstellung %> (<< brief.vorauszahlungen.aufstellung >>)<% endif %> & << brief.vorauszahlungen.betrag|euro >> \\
+<< an("Ihr", "Dein", "Euer") >> Anteil der tatsächlichen Betriebskosten & << brief.kosten|euro >> \\
 \midrule
 \textbf{Abrechnungsergebnis: <% if brief.nachzahlung %>Nachzahlung<% elif brief.guthaben %>Guthaben<% else %>ausgeglichen<% endif %>} & \textbf{<< brief.betrag|euro >>} \\
 \end{tabular}
@@ -106,9 +106,9 @@ Einstufung: << brief.co2.stufe_von >><% if brief.co2.stufe_bis is not none %> bi
 Nichtwohngebäude & Vermieter << brief.co2.prozent_vermieter|zahl >>~\%, Mieter << brief.co2.prozent_mieter|zahl >>~\% \\
 <% endif %>
 CO\textsubscript{2}-Kosten laut Rechnungen des Lieferanten & << brief.co2.kosten|euro >> \\
-Ihr Anteil daran im Verhältnis Ihrer Heizkosten & << brief.co2.anteil|euro >> \\
+<< an("Ihr", "Dein", "Euer") >> Anteil daran im Verhältnis << an("Ihrer", "deiner", "eurer") >> Heizkosten & << brief.co2.anteil|euro >> \\
 \quad davon trägt der Vermieter, oben abgezogen & << brief.co2.anteil_vermieter|euro >> \\
-\quad davon tragen Sie & << brief.co2.anteil_mieter|euro >> \\
+\quad davon << an("tragen Sie", "trägst du", "tragt ihr") >> & << brief.co2.anteil_mieter|euro >> \\
 \end{tabularx}\par
 <% if brief.co2.beschraenkung == "one" %>
 Öffentlich-rechtliche Vorgaben stehen einer Verbesserung des Gebäudes oder der Heizung entgegen. Der Anteil des Vermieters ist deshalb halbiert (§~9 Abs.~1 CO2KostAufG).\par
@@ -122,16 +122,16 @@ Ihr Anteil daran im Verhältnis Ihrer Heizkosten & << brief.co2.anteil|euro >> \
 {\footnotesize
 \textbf{Erläuterung der Umlageschlüssel}\par\nopagebreak
 <% if "area" in brief.schluessel_arten %>
-m² Wohnfläche: Kosten $\times$ Ihre Wohnfläche $\div$ Wohnfläche aller Einheiten der Abrechnung<% if brief.mietzeit.anteilig %>, dazu $\times$ Ihre Tage $\div$ Tage des Abrechnungszeitraums<% endif %>.\par
+m² Wohnfläche: Kosten $\times$ << an("Ihre", "deine", "eure") >> Wohnfläche $\div$ Wohnfläche aller Einheiten der Abrechnung<% if brief.mietzeit.anteilig %>, dazu $\times$ << an("Ihre", "deine", "eure") >> Tage $\div$ Tage des Abrechnungszeitraums<% endif %>.\par
 <% endif %>
 <% if "units" in brief.schluessel_arten %>
-Wohneinheiten: Kosten $\div$ Zahl der Einheiten der Abrechnung<% if brief.mietzeit.anteilig %>, dazu $\times$ Ihre Tage $\div$ Tage des Abrechnungszeitraums<% endif %>.\par
+Wohneinheiten: Kosten $\div$ Zahl der Einheiten der Abrechnung<% if brief.mietzeit.anteilig %>, dazu $\times$ << an("Ihre", "deine", "eure") >> Tage $\div$ Tage des Abrechnungszeitraums<% endif %>.\par
 <% endif %>
 <% if "consumption" in brief.schluessel_arten %>
-Verbrauch: Kosten $\times$ Ihr Verbrauch $\div$ Verbrauch aller Einheiten laut Zählerständen. Zwischenstände zum Ein- oder Auszug sind aus den Ablesungen davor und danach geschätzt.\par
+Verbrauch: Kosten $\times$ << an("Ihr", "dein", "euer") >> Verbrauch $\div$ Verbrauch aller Einheiten laut Zählerständen. Zwischenstände zum Ein- oder Auszug sind aus den Ablesungen davor und danach geschätzt.\par
 <% endif %>
 <% if "direct" in brief.schluessel_arten %>
-lt. Abrechnung: Ihr Betrag laut gesonderter Abrechnung, zum Beispiel der Heizkostenabrechnung.\par
+lt. Abrechnung: << an("Ihr", "dein", "euer") >> Betrag laut gesonderter Abrechnung, zum Beispiel der Heizkostenabrechnung.\par
 <% endif %>
 <% if brief.gruppen %>
 << brief.gruppen|join(", ") >>: jeder Beleg ist laut Bescheid auf die eingerückten Kostenpositionen aufgeteilt; jede wird mit ihrem eigenen Schlüssel verteilt.\par
@@ -156,7 +156,8 @@ Kostenposition & Beleg & Leistungszeitraum & Betrag & im Zeitraum \\
 \end{tabularx}}
 <% endif %>
 <% if brief.bescheinigung %>
-<# Steuerbescheinigung nach dem Muster in Anlage 2 des BMF-Schreibens vom 09.11.2016 #>
+<# Steuerbescheinigung nach dem Muster in Anlage 2 des BMF-Schreibens vom 09.11.2016. Sie geht ans
+   Finanzamt und duzt deshalb auch in persönlichen Schreiben niemanden. #>
 
 \clearpage
 {\Large\bfseries Bescheinigung nach §~35a EStG\par}
@@ -183,14 +184,14 @@ In den abgerechneten Betriebskosten sind folgende Aufwendungen enthalten:
 {\small
 \begin{tabularx}{\linewidth}{@{}Xrrrr@{}}
 \toprule
- & & nicht begünstigt, & & Ihr Anteil der \\
+ & & nicht begünstigt, & & << an("Ihr Anteil der", "Mieteranteil der", "Mieteranteil der") >> \\
 Bezeichnung & Gesamtbetrag & etwa Material & Arbeitskosten & Arbeitskosten \\
 \midrule
 <% for p in teil[1] %>
 << p.name >> & << p.gesamt|euro >> & << p.material|euro >> & << p.arbeit|euro >> & << p.anteil|euro >> \\
 <% endfor %>
 \midrule
-\multicolumn{4}{@{}l}{Summe Ihrer Anteile} & \textbf{<< teil[2]|euro >>} \\
+\multicolumn{4}{@{}l}{<< an("Summe Ihrer Anteile", "Summe der Mieteranteile", "Summe der Mieteranteile") >>} & \textbf{<< teil[2]|euro >>} \\
 \bottomrule
 \end{tabularx}}
 <% endif %>

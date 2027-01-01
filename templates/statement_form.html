@@ -54,6 +54,18 @@
   </fieldset>
 
   <fieldset>
+    <legend>Texte für persönliche Schreiben<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Für Mietverhältnisse mit persönlicher Ansprache (in der Eingangskontrolle oder am Schreiben gewählt), „ihr“ bei mehreren Mietern. Der Gruß ist derselbe. Ohne eigenen Hinweis gilt der allgemeine, leere Texte zur Zahlung werden beim nächsten Öffnen wieder mit der Vorgabe gefüllt.</span></span></legend>
+    <div class="fields">
+      <label class="wide">Bei Nachzahlung, du <textarea name="text_nachzahlung_du" rows="2">{{ form.settings.text_nachzahlung_du }}</textarea></label>
+      <label class="wide">Bei Nachzahlung, ihr <textarea name="text_nachzahlung_ihr" rows="2">{{ form.settings.text_nachzahlung_ihr }}</textarea></label>
+      <label class="wide">Bei Guthaben, du <textarea name="text_guthaben_du" rows="2">{{ form.settings.text_guthaben_du }}</textarea></label>
+      <label class="wide">Bei Guthaben, ihr <textarea name="text_guthaben_ihr" rows="2">{{ form.settings.text_guthaben_ihr }}</textarea></label>
+      <label class="wide">Hinweis an alle Mieter, du (optional) <textarea name="hinweis_du" rows="3">{{ form.settings.hinweis_du }}</textarea></label>
+      <label class="wide">Hinweis an alle Mieter, ihr (optional) <textarea name="hinweis_ihr" rows="3">{{ form.settings.hinweis_ihr }}</textarea></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
     <legend>Texte für englische Schreiben<span class="help" tabindex="0">?<span class="help-text" role="tooltip">Für Mietverhältnisse mit Sprache Englisch (in der Eingangskontrolle oder am Schreiben gewählt). Leere Texte zur Zahlung und der Gruß werden beim nächsten Öffnen wieder mit der Vorgabe gefüllt.</span></span></legend>
     <div class="fields">
       <label class="wide">Bei Nachzahlung <textarea name="text_nachzahlung_en" rows="2">{{ form.settings.text_nachzahlung_en }}</textarea></label>

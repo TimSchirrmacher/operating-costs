@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use common::{format::SETTLEMENT, purposes::Purposes};
+use common::{format::SETTLEMENT, purposes::Purposes, tone::Tone};
 use serde::{Deserialize, Serialize};
 use tokio_postgres::{GenericClient, Row};
 
@@ -213,6 +213,8 @@ pub struct ContractRow {
     pub calc: calc::Contract,
     /// Sprache der Schreiben: "de" oder "en"
     pub language: String,
+    /// Persönliche Ansprache („du“)
+    pub informal: bool,
     /// Nur in dieser Abrechnung, nicht in der Eingangskontrolle (negative ID)
     pub local: bool,
     /// Mietzeit laut Eingangskontrolle, wenn die Abrechnung eine andere verwendet
@@ -236,9 +238,11 @@ pub async fn contracts(
 ) -> Result<Vec<ContractRow>, AppError> {
     let rows = db
         .query(
-            // language über to_jsonb, solange die Spalte bei einem älteren rent-check fehlt
+            // language und informal über to_jsonb, solange die Spalte bei einem älteren rent-check
+            // fehlt
             "SELECT id, tenant, unit_id, to_char(start_month, 'YYYY-MM-DD'),
-                    to_char(end_month, 'YYYY-MM-DD'), coalesce(to_jsonb(c) ->> 'language', 'de')
+                    to_char(end_month, 'YYYY-MM-DD'), coalesce(to_jsonb(c) ->> 'language', 'de'),
+                    coalesce((to_jsonb(c) ->> 'informal')::boolean, false)
              FROM rent_check.contracts c WHERE unit_id = ANY($1) ORDER BY start_month, id",
             &[&unit_ids],
         )
@@ -276,6 +280,7 @@ pub async fn contracts(
                 amounts: amounts.remove(&id).unwrap_or_default(),
             },
             language: row.get(5),
+            informal: row.get(6),
             local: false,
             original: None,
         });
@@ -359,6 +364,7 @@ pub fn apply_tenancies(
                     amounts: Vec::new(),
                 },
                 language: tenancy.language.clone(),
+                informal: false,
                 local: true,
                 original: None,
             }),
@@ -1428,6 +1434,14 @@ pub struct Settings {
     pub text_nachzahlung_en: String,
     pub text_guthaben_en: String,
     pub gruss_en: String,
+    /// Dieselben Texte für persönliche Schreiben mit „du“ und „ihr“. Ohne eigenen Hinweis gilt
+    /// der allgemeine, der Gruß ist derselbe.
+    pub hinweis_du: String,
+    pub text_nachzahlung_du: String,
+    pub text_guthaben_du: String,
+    pub hinweis_ihr: String,
+    pub text_nachzahlung_ihr: String,
+    pub text_guthaben_ihr: String,
     /// Nachzahlung, ab der eine höhere Vorauszahlung vorgeschlagen wird
     pub schwelle: String,
     /// Die Erhöhung wird auf ein Vielfaches davon abgerundet
@@ -1456,11 +1470,11 @@ impl Settings {
             bescheinigung: "ja".into(),
             ..Self::default()
         }
-        .with_english_defaults()
+        .with_defaults()
     }
 
-    /// Füllt leere englische Texte, auch bei Abrechnungen von vor den englischen Schreiben
-    pub fn with_english_defaults(mut self) -> Self {
+    /// Füllt leere englische und persönliche Texte, auch bei Abrechnungen von davor
+    pub fn with_defaults(mut self) -> Self {
         let fill = |text: &mut String, default: &str| {
             if text.trim().is_empty() {
                 *text = default.to_owned();
@@ -1475,26 +1489,56 @@ impl Settings {
             "Please let me know your current account details so that I can arrange the refund.",
         );
         fill(&mut self.gruss_en, "Kind regards");
+        fill(
+            &mut self.text_nachzahlung_du,
+            "Bitte überweise den Betrag innerhalb von 14 Tagen auf das dir bekannte Mietkonto.",
+        );
+        fill(
+            &mut self.text_guthaben_du,
+            "Bitte teile mir deine aktuelle Kontonummer mit, damit ich die Rückzahlung \
+             veranlassen kann.",
+        );
+        fill(
+            &mut self.text_nachzahlung_ihr,
+            "Bitte überweist den Betrag innerhalb von 14 Tagen auf das euch bekannte Mietkonto.",
+        );
+        fill(
+            &mut self.text_guthaben_ihr,
+            "Bitte teilt mir eure aktuelle Kontonummer mit, damit ich die Rückzahlung \
+             veranlassen kann.",
+        );
         self
     }
 
-    /// Texte in der Sprache des Schreibens: (Hinweis, Nachzahlung, Guthaben, Gruß)
-    pub fn texts(&self, language: &str) -> (&str, &str, &str, &str) {
+    /// Texte in Sprache und Ansprache des Schreibens: (Hinweis, Nachzahlung, Guthaben, Gruß)
+    pub fn texts(&self, language: &str, tone: Tone) -> (&str, &str, &str, &str) {
         if language == "en" {
-            (
+            return (
                 &self.hinweis_en,
                 &self.text_nachzahlung_en,
                 &self.text_guthaben_en,
                 &self.gruss_en,
-            )
-        } else {
-            (
-                &self.hinweis,
-                &self.text_nachzahlung,
-                &self.text_guthaben,
-                &self.gruss,
-            )
+            );
         }
+        let note = tone.pick(&self.hinweis, &self.hinweis_du, &self.hinweis_ihr);
+        (
+            if note.trim().is_empty() {
+                &self.hinweis
+            } else {
+                note
+            },
+            tone.pick(
+                &self.text_nachzahlung,
+                &self.text_nachzahlung_du,
+                &self.text_nachzahlung_ihr,
+            ),
+            tone.pick(
+                &self.text_guthaben,
+                &self.text_guthaben_du,
+                &self.text_guthaben_ihr,
+            ),
+            &self.gruss,
+        )
     }
 
     pub fn threshold(&self) -> i64 {
@@ -1564,7 +1608,7 @@ fn statement_from(row: &Row) -> Result<Statement, AppError> {
         unit_ids: row.get(5),
         settings: serde_json::from_value::<Settings>(row.get(6))
             .unwrap_or_default()
-            .with_english_defaults(),
+            .with_defaults(),
         vacancy_direct: serde_json::from_value(row.get(7)).unwrap_or_default(),
         co2: serde_json::from_value(row.get(8)).unwrap_or_default(),
     })
@@ -1621,12 +1665,18 @@ pub struct LetterInput {
     pub zusatz: String,
     /// "de" oder "en", leer = Sprache des Mietverhältnisses
     pub sprache: String,
+    /// Ansprache: "sie", "du" oder "ihr". Leer bei Schreiben von früher, die alle „Sie“ sagen
+    pub ansprache: String,
 }
 
 impl LetterInput {
     /// Neue Vorauszahlung beim Erzeugen eintragen? Vorgabe ja, auch für importierte Schreiben.
     pub fn records(&self) -> bool {
         self.hinterlegen.trim() != "nein"
+    }
+
+    pub fn tone(&self) -> Tone {
+        Tone::parse(&self.ansprache)
     }
 }
 
@@ -1710,23 +1760,31 @@ pub async fn letter(db: &impl GenericClient, id: i32) -> Result<LetterRow, AppEr
     Ok(letter_from(&row))
 }
 
-/// Empfänger, Anrede und Sprache des letzten Schreibens an das Mietverhältnis: zuerst eine
-/// frühere Abrechnung, sonst ein Mietanpassungsschreiben aus rent-letters
+/// Anschrift im letzten Schreiben an ein Mietverhältnis
+pub struct LastAddress {
+    pub recipient: String,
+    pub greeting: String,
+    /// "de" oder "en"
+    pub language: String,
+    pub tone: Tone,
+}
+
+/// Empfänger, Anrede, Sprache und Ansprache des letzten Schreibens an das Mietverhältnis: zuerst
+/// eine frühere Abrechnung, sonst ein Mietanpassungsschreiben aus rent-letters
 pub async fn last_address(
     db: &impl GenericClient,
     contract_id: i32,
-) -> Result<Option<(String, String, String)>, AppError> {
-    let row = |row: tokio_postgres::Row| {
-        (
-            row.get(0),
-            row.get::<_, Option<String>>(1).unwrap_or_default(),
-            row.get(2),
-        )
+) -> Result<Option<LastAddress>, AppError> {
+    let row = |row: tokio_postgres::Row| LastAddress {
+        recipient: row.get(0),
+        greeting: row.get::<_, Option<String>>(1).unwrap_or_default(),
+        language: row.get(2),
+        tone: Tone::parse(row.get::<_, Option<&str>>(3).unwrap_or_default()),
     };
     let own = db
         .query_opt(
             "SELECT inputs->>'empfaenger', inputs->>'anrede',
-                    coalesce(nullif(inputs->>'sprache', ''), 'de')
+                    coalesce(nullif(inputs->>'sprache', ''), 'de'), inputs->>'ansprache'
              FROM operating_costs.letters
              WHERE contract_id = $1 AND coalesce(inputs->>'empfaenger', '') <> ''
              ORDER BY id DESC LIMIT 1",
@@ -1742,7 +1800,7 @@ pub async fn last_address(
     match db
         .query_opt(
             "SELECT inputs->>'empfaenger', inputs->>'anrede',
-                    coalesce(nullif(inputs->>'sprache', ''), 'de')
+                    coalesce(nullif(inputs->>'sprache', ''), 'de'), inputs->>'ansprache'
              FROM rent_letters.letters
              WHERE contract_id = $1 AND coalesce(inputs->>'empfaenger', '') <> ''
              ORDER BY id DESC LIMIT 1",

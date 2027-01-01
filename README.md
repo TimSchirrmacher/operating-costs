@@ -94,6 +94,8 @@ Mitgeliefert in [vorlagen/](vorlagen): `rahmen.tex` (Briefbogen, Schleife über 
 
 Syntax wie in rent-letters: `<< wert|filter >>`, `<% if … %>`, `<% for … %>`, `<# Kommentar #>`. Werte aus den Daten werden für LaTeX maskiert. Filter: `euro`, `betrag`, `zahl`, `prozent`, `flaeche`, `datum`, `datum_lang`, `monat`, `zeilen`, `absaetze` (Beschreibung in der README von rent-letters). In englischen Schreiben schreiben sie englisch: `\euro{}1,234.56`, `1 March 2027`.
 
+Ansprache: `an("Ihre", "deine", "eure")` wählt den Text zur Ansprache des Schreibens, hier `<< an("Ihre", "deine", "eure") >> Vorauszahlung`. Eine eigene Vorlage ohne `an(…)` bleibt beim „Sie“, darauf weist das Programm beim Erzeugen eines persönlichen Schreibens hin. Die Texte zu Nachzahlung und Guthaben stehen je Ansprache in den Einstellungen der Abrechnung. Die Steuerbescheinigung duzt niemanden, sie geht ans Finanzamt.
+
 Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
 
 | Variable | Inhalt |
@@ -101,6 +103,7 @@ Variablen (Beträge in Cent, Mengen in Hundertsteln, Daten als `JJJJ-MM-TT`):
 | `absender.*` | Absender aus rent-letters: `name`, `strasse`, `plz`, `ort`, `telefon`, `email`, `iban`, `bank`, `unterschrift`, `mehrere` |
 | `briefe` | Liste der Schreiben, in `rahmen.tex` je eines als `brief` |
 | `brief.sprache` | `de` oder `en` |
+| `brief.ansprache` | `sie`, `du` oder `ihr` (mehrere Mieter) |
 | `brief.datum`, `.empfaenger`, `.anrede`, `.gruss`, `.mieter`, `.einheit` | Brief |
 | `brief.objekt.name`, `.anschrift` | Objekt |
 | `brief.zeitraum.von`, `.bis`, `.tage` | Abrechnungszeitraum |
