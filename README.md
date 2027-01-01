@@ -143,6 +143,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.24.0 (2027-01-01)
+
+- Mail mit dem Schreiben vor dem Versand ansehen und ändern, als verschickt gilt es erst nach „Jetzt senden“
+
 ### 0.23.0 (2026-12-31)
 
 - Zähler mit eigenem Vertrag des Mieters zählen in der Abrechnung nicht mit
