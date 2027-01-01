@@ -146,6 +146,11 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.25.0 (2027-01-02)
+
+- Abrechnungen und Mails mit „Sie“, „du“ oder „ihr“: Vorgabe aus dem Mietverhältnis, je Schreiben änderbar; bestehende Schreiben bleiben formell
+- Texte zu Nachzahlung, Guthaben und Hinweis je Ansprache in den Einstellungen der Abrechnung
+
 ### 0.24.0 (2027-01-01)
 
 - Mail mit dem Schreiben vor dem Versand ansehen und ändern, als verschickt gilt es erst nach „Jetzt senden“
