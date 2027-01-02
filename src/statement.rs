@@ -595,7 +595,8 @@ impl View {
                     }))
                 })
                 .collect();
-            // Sammelposition: Überschrift vor der ersten Unterposition, mit der Summe aller
+            // Sammelposition mit der Summe aller Unterpositionen, nur für eigene Vorlagen: Die
+            // mitgelieferten führen allein die Unterpositionen auf
             let group = self.group_of(position).map(|group| {
                 let (mut cost, mut share) = (0, 0);
                 for child in self.children(group.id) {
@@ -1378,7 +1379,9 @@ mod tests {
         let mut old = current.clone();
         for brief in old["briefe"].as_array_mut().unwrap() {
             let brief = brief.as_object_mut().unwrap();
-            brief.remove("gruppen");
+            for key in ["gruppen", "co2", "bescheinigung"] {
+                brief.remove(key);
+            }
             brief["einzelbelege"] = true.into();
             for item in brief["posten"].as_array_mut().unwrap() {
                 let item = item.as_object_mut().unwrap();
@@ -1392,7 +1395,7 @@ mod tests {
             *brief = complete(brief.take());
         }
         let tex = templates.render("rahmen.tex", &old, None).unwrap();
-        assert!(!tex.contains("aufgeteilt laut Bescheid"));
+        assert!(tex.contains("\nStraßenreinigung & "));
 
         // Vollständige Daten ändern sich nicht, sonst fehlt hier ein neues Feld
         for brief in current["briefe"].as_array().unwrap() {
@@ -1534,9 +1537,10 @@ mod tests {
         assert!(tex.contains("Kind regards"), "{tex}");
         assert!(tex.contains("m² living space"), "{tex}");
         assert!(tex.contains("\\selectlanguage{british}"), "{tex}");
-        // Sammelposition als Überschrift, Unterpositionen eingerückt
-        assert!(tex.contains("Grundbesitzabgaben"), "{tex}");
-        assert!(tex.contains("\\quad Straßenreinigung"), "{tex}");
+        // Nur die Unterpositionen, nicht die Sammelposition
+        assert!(tex.contains("\nStraßenreinigung & "), "{tex}");
+        assert!(tex.contains("\nNiederschlagswasser & "), "{tex}");
+        assert!(!tex.contains("Grundbesitzabgaben"), "{tex}");
         if let Ok(path) = std::env::var("TEX_OUT") {
             std::fs::write(path, &tex).unwrap();
         }

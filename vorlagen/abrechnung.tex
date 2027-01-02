@@ -65,10 +65,7 @@ Da << an("Sie", "du", "ihr") >> die Wohnung nur während eines Teils des Abrechn
 Kostenposition & Schlüssel & Gesamt & Einheit & Gesamt & << an("Ihr", "Dein", "Euer") >> Anteil \\
 \midrule
 <% for p in brief.posten %>
-<% if p.gruppe_anfang %>
-\textit{<< p.gruppe >>} & \multicolumn{3}{l}{\textit{aufgeteilt laut Bescheid}} & \textit{<< p.gruppe_gesamt|euro >>} & \textit{<< p.gruppe_anteil|euro >>} \\
-<% endif %>
-<% if p.gruppe %>\quad <% endif %><< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
+<< p.name >><% if p.zeitanteilig %>\,*<% endif %> & << p.schluessel >> & <% if p.menge_gesamt is not none %><< p.menge_gesamt|zahl >><% else %>--<% endif %> & <% if p.menge_anteil is not none %><< p.menge_anteil|zahl >><% else %>--<% endif %> & << p.gesamt|euro >> & << p.anteil|euro >> \\
 <% endfor %>
 <% if brief.co2 and brief.co2.abzug_gesamt %>
 CO\textsubscript{2}-Kosten, Anteil des Vermieters & \multicolumn{3}{l}{wie << brief.co2.heizkosten >>} & << brief.co2.abzug_gesamt|euro >> & << brief.co2.abzug|euro >> \\
@@ -132,9 +129,6 @@ Verbrauch: Kosten $\times$ << an("Ihr", "dein", "euer") >> Verbrauch $\div$ Verb
 <% endif %>
 <% if "direct" in brief.schluessel_arten %>
 lt. Abrechnung: << an("Ihr", "dein", "euer") >> Betrag laut gesonderter Abrechnung, zum Beispiel der Heizkostenabrechnung.\par
-<% endif %>
-<% if brief.gruppen %>
-<< brief.gruppen|join(", ") >>: jeder Beleg ist laut Bescheid auf die eingerückten Kostenpositionen aufgeteilt; jede wird mit ihrem eigenen Schlüssel verteilt.\par
 <% endif %>
 Kosten mit einem Leistungszeitraum über den Abrechnungszeitraum hinaus zählen tagesgenau mit dem Teil, der in den Abrechnungszeitraum fällt.\par
 }

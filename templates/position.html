@@ -24,7 +24,7 @@
 
 {% if parent.is_none() %}
 <div class="panel stack">
-  <h2>Aufteilung<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Für Rechnungen mit mehreren Kostenarten, etwa Grundbesitzabgaben mit Grundsteuer, Abfall, Straßenreinigung und Niederschlagswasser. Im Schreiben stehen die Unterpositionen eingerückt unter dieser.</span><span>Den Bescheid als PDF oder Foto hochladen: Die Beträge werden gelesen und lassen sich vor dem Speichern korrigieren. Er teilt dann jeden Beleg über die Summe einer seiner Raten auf.</span><span>Jeder Beleg lässt sich auch einzeln aufteilen. Belege über dieselbe Summe übernehmen die Aufteilung.</span></span></span></h2>
+  <h2>Aufteilung<span class="help" tabindex="0">?<span class="help-text" role="tooltip"><span>Für Rechnungen mit mehreren Kostenarten, etwa Grundbesitzabgaben mit Grundsteuer, Abfall, Straßenreinigung und Niederschlagswasser. Im Schreiben stehen nur die Unterpositionen, diese Position nicht.</span><span>Den Bescheid als PDF oder Foto hochladen: Die Beträge werden gelesen und lassen sich vor dem Speichern korrigieren. Er teilt dann jeden Beleg über die Summe einer seiner Raten auf.</span><span>Jeder Beleg lässt sich auch einzeln aufteilen. Belege über dieselbe Summe übernehmen die Aufteilung.</span></span></span></h2>
   {% if !children.is_empty() %}
   <div class="linked">
     <span class="small muted">Unterpositionen</span>
