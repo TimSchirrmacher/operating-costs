@@ -146,6 +146,10 @@ Danach in Portainer den Stack mit „Re-pull image“ aktualisieren; eine feste 
 
 ## Changelog
 
+### 0.25.1 (2027-01-02)
+
+- Abrechnung als PDF: Bei Sammelpositionen wie den Grundbesitzabgaben stehen nur noch die aufgeteilten Posten in der Tabelle, ohne Zwischenzeile mit der Summe
+
 ### 0.25.0 (2027-01-02)
 
 - Abrechnungen und Mails mit „Sie“, „du“ oder „ihr“: Vorgabe aus dem Mietverhältnis, je Schreiben änderbar; bestehende Schreiben bleiben formell
